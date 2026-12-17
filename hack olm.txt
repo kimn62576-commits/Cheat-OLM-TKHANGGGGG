@@ -1,0 +1,1399 @@
+(() => {
+  const GUI_ID = 'tk-tool-cyber-gui';
+  if (document.getElementById(GUI_ID)) {
+    document.getElementById(GUI_ID).remove();
+  }
+
+  // ==================== GUI STYLES (TK TOOL CYBERPUNK) ====================
+  const panel = document.createElement('div');
+  panel.id = GUI_ID;
+  panel.innerHTML = `
+    <style>
+      #${GUI_ID} {
+        position: fixed;
+        top: 16px;
+        right: 16px;
+        width: 425px;
+        max-height: 92vh;
+        background: radial-gradient(circle at 12% 8%, rgba(56, 189, 248, 0.14), transparent 42%),
+                    radial-gradient(circle at 90% 18%, rgba(168, 85, 247, 0.16), transparent 45%),
+                    rgba(8, 12, 24, 0.96);
+        backdrop-filter: blur(16px);
+        color: #f8fafc;
+        border: 1px solid rgba(56, 189, 248, 0.35);
+        border-radius: 18px;
+        box-shadow:
+          0 25px 70px rgba(0, 0, 0, 0.78),
+          0 0 28px rgba(56, 189, 248, 0.12),
+          0 0 0 1px rgba(255, 255, 255, 0.05) inset;
+        font-family: 'Segoe UI', Inter, system-ui, -apple-system, sans-serif;
+        font-size: 12.5px;
+        z-index: 2147483647;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        transition: border-color 0.25s ease, box-shadow 0.25s ease;
+      }
+      #${GUI_ID}.running {
+        border-color: rgba(34, 197, 94, 0.7);
+        box-shadow:
+          0 25px 70px rgba(0, 0, 0, 0.78),
+          0 0 32px rgba(34, 197, 94, 0.25);
+      }
+      #${GUI_ID} * { box-sizing: border-box; }
+
+      /* Header */
+      #${GUI_ID} .tk-hdr {
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 12px 15px;
+        background: linear-gradient(90deg, rgba(15, 23, 42, 0.96), rgba(30, 27, 75, 0.72), rgba(15, 23, 42, 0.96));
+        border-bottom: 1px solid rgba(56, 189, 248, 0.22);
+        cursor: move;
+        user-select: none;
+        overflow: hidden;
+      }
+      #${GUI_ID} .tk-hdr::after {
+        content: '';
+        position: absolute;
+        left: -60%;
+        top: 0;
+        width: 50%;
+        height: 100%;
+        background: linear-gradient(90deg, transparent, rgba(56, 189, 248, 0.18), transparent);
+        animation: tkSweep 4.5s infinite linear;
+        pointer-events: none;
+      }
+      @keyframes tkSweep {
+        0% { left: -60%; }
+        100% { left: 120%; }
+      }
+      #${GUI_ID} .tk-brand {
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        z-index: 1;
+      }
+      #${GUI_ID} .tk-logo {
+        width: 34px;
+        height: 34px;
+        border-radius: 11px;
+        background: linear-gradient(135deg, #06b6d4, #6366f1, #d946ef);
+        display: grid;
+        place-items: center;
+        font-weight: 900;
+        font-size: 13px;
+        letter-spacing: 0.5px;
+        color: #fff;
+        box-shadow: 0 0 18px rgba(99, 102, 241, 0.55);
+        text-shadow: 0 1px 4px rgba(0,0,0,0.5);
+      }
+      #${GUI_ID} .tk-title-row {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        font-weight: 800;
+        font-size: 14.5px;
+        letter-spacing: 0.8px;
+        background: linear-gradient(90deg, #38bdf8, #c084fc, #f472b6);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+      }
+      #${GUI_ID} .tk-led {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: #64748b;
+        -webkit-text-fill-color: initial;
+      }
+      #${GUI_ID}.running .tk-led {
+        background: #22c55e;
+        box-shadow: 0 0 10px #22c55e, 0 0 20px #22c55e;
+        animation: tkBlink 1.1s infinite;
+      }
+      @keyframes tkBlink {
+        0%, 100% { opacity: 1; transform: scale(1); }
+        50% { opacity: 0.55; transform: scale(1.35); }
+      }
+      #${GUI_ID} .tk-sub {
+        font-size: 10.5px;
+        color: #94a3b8;
+        margin-top: 1px;
+      }
+      #${GUI_ID} .tk-win-actions {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        z-index: 1;
+      }
+      #${GUI_ID} .tk-ico-btn {
+        width: 28px;
+        height: 28px;
+        border-radius: 8px;
+        border: 1px solid rgba(148, 163, 184, 0.2);
+        background: rgba(15, 23, 42, 0.75);
+        color: #cbd5e1;
+        cursor: pointer;
+        font-size: 12px;
+        font-weight: 700;
+        display: grid;
+        place-items: center;
+        transition: all 0.15s ease;
+      }
+      #${GUI_ID} .tk-ico-btn:hover {
+        border-color: #38bdf8;
+        color: #fff;
+        background: rgba(56, 189, 248, 0.18);
+      }
+      #${GUI_ID} .tk-ico-btn.close:hover {
+        border-color: #f87171;
+        background: rgba(239, 68, 68, 0.22);
+      }
+
+      /* Body */
+      #${GUI_ID} .tk-body {
+        padding: 12px 14px 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        overflow-y: auto;
+      }
+      #${GUI_ID}.collapsed .tk-body { display: none; }
+      #${GUI_ID} .tk-body::-webkit-scrollbar { width: 6px; }
+      #${GUI_ID} .tk-body::-webkit-scrollbar-thumb { background: rgba(100, 116, 139, 0.45); border-radius: 99px; }
+
+      /* Progress bar */
+      #${GUI_ID} .tk-prog-wrap {
+        background: rgba(15, 23, 42, 0.85);
+        border: 1px solid rgba(148, 163, 184, 0.16);
+        border-radius: 10px;
+        padding: 7px 10px;
+      }
+      #${GUI_ID} .tk-prog-top {
+        display: flex;
+        justify-content: space-between;
+        font-size: 11px;
+        color: #94a3b8;
+        margin-bottom: 5px;
+      }
+      #${GUI_ID} .tk-prog-top b { color: #38bdf8; }
+      #${GUI_ID} .tk-track {
+        height: 6px;
+        background: rgba(30, 41, 59, 0.9);
+        border-radius: 99px;
+        overflow: hidden;
+      }
+      #${GUI_ID} .tk-bar {
+        height: 100%;
+        width: 0%;
+        background: linear-gradient(90deg, #06b6d4, #8b5cf6, #ec4899);
+        border-radius: 99px;
+        transition: width 0.3s ease;
+      }
+
+      /* KPI Cards */
+      #${GUI_ID} .tk-kpis {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 7px;
+      }
+      #${GUI_ID} .tk-kpi {
+        background: rgba(15, 23, 42, 0.78);
+        border: 1px solid rgba(148, 163, 184, 0.15);
+        border-radius: 11px;
+        padding: 8px 6px;
+        text-align: center;
+      }
+      #${GUI_ID} .tk-kpi-val {
+        font-size: 14px;
+        font-weight: 800;
+        color: #38bdf8;
+      }
+      #${GUI_ID} .tk-kpi-val.green { color: #4ade80; }
+      #${GUI_ID} .tk-kpi-val.purple { color: #c084fc; }
+      #${GUI_ID} .tk-kpi-val.amber { color: #fbbf24; }
+      #${GUI_ID} .tk-kpi-lbl {
+        font-size: 10px;
+        color: #94a3b8;
+        margin-top: 2px;
+      }
+
+      /* Config box */
+      #${GUI_ID} .tk-cfg {
+        background: rgba(15, 23, 42, 0.72);
+        border: 1px solid rgba(148, 163, 184, 0.15);
+        border-radius: 12px;
+        padding: 10px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      #${GUI_ID} .tk-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        font-size: 12px;
+      }
+      #${GUI_ID} .tk-row label { color: #cbd5e1; font-weight: 500; }
+      #${GUI_ID} select, #${GUI_ID} .tk-num {
+        background: #020617;
+        color: #f8fafc;
+        border: 1px solid rgba(56, 189, 248, 0.28);
+        border-radius: 8px;
+        padding: 4px 8px;
+        font-size: 12px;
+        outline: none;
+      }
+      #${GUI_ID} .tk-num { width: 72px; text-align: center; font-weight: 700; color: #38bdf8; }
+      #${GUI_ID} input[type="range"] {
+        width: 130px;
+        accent-color: #a855f7;
+        cursor: pointer;
+      }
+      #${GUI_ID} .tk-checks {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        padding-top: 2px;
+        font-size: 11.5px;
+        color: #cbd5e1;
+      }
+      #${GUI_ID} .tk-chk {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        cursor: pointer;
+        user-select: none;
+      }
+      #${GUI_ID} .tk-chk input { accent-color: #22c55e; cursor: pointer; }
+
+      /* Action Buttons */
+      #${GUI_ID} .tk-btns {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 7px;
+      }
+      #${GUI_ID} .tk-btn {
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        border-radius: 10px;
+        padding: 8px 9px;
+        font-size: 11.5px;
+        font-weight: 700;
+        color: #fff;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        transition: transform 0.1s ease, filter 0.15s ease, box-shadow 0.15s ease;
+      }
+      #${GUI_ID} .tk-btn:hover { filter: brightness(1.14); transform: translateY(-1px); }
+      #${GUI_ID} .tk-btn:active { transform: scale(0.97); }
+      #${GUI_ID} .b-green { background: linear-gradient(135deg, #16a34a, #059669); box-shadow: 0 4px 14px rgba(22, 163, 74, 0.28); }
+      #${GUI_ID} .b-blue { background: linear-gradient(135deg, #2563eb, #0284c7); box-shadow: 0 4px 14px rgba(37, 99, 235, 0.28); }
+      #${GUI_ID} .b-red { background: linear-gradient(135deg, #dc2626, #be123c); box-shadow: 0 4px 14px rgba(220, 38, 38, 0.28); }
+      #${GUI_ID} .b-purple { background: linear-gradient(135deg, #7c3aed, #c026d3); }
+      #${GUI_ID} .b-slate { background: rgba(30, 41, 59, 0.9); border-color: rgba(148, 163, 184, 0.22); color: #e2e8f0; }
+
+      /* Tabs & Search */
+      #${GUI_ID} .tk-tabs {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        background: rgba(2, 6, 23, 0.8);
+        padding: 3px;
+        border-radius: 10px;
+        border: 1px solid rgba(148, 163, 184, 0.14);
+      }
+      #${GUI_ID} .tk-tab {
+        border: none;
+        background: transparent;
+        color: #94a3b8;
+        font-size: 11.5px;
+        font-weight: 700;
+        padding: 6px 6px;
+        border-radius: 8px;
+        cursor: pointer;
+        transition: all 0.15s ease;
+      }
+      #${GUI_ID} .tk-tab.active {
+        background: linear-gradient(135deg, rgba(56, 189, 248, 0.2), rgba(168, 85, 247, 0.2));
+        color: #f8fafc;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+      }
+      #${GUI_ID} .tk-search {
+        width: 100%;
+        background: #020617;
+        border: 1px solid rgba(148, 163, 184, 0.2);
+        border-radius: 9px;
+        padding: 6px 10px;
+        color: #f8fafc;
+        font-size: 11.5px;
+        outline: none;
+      }
+      #${GUI_ID} .tk-search:focus { border-color: #38bdf8; }
+
+      /* Console / Answer / Info boxes */
+      #${GUI_ID} .tk-screen {
+        height: 175px;
+        overflow-y: auto;
+        background: #020617;
+        border: 1px solid rgba(56, 189, 248, 0.18);
+        border-radius: 12px;
+        padding: 9px 10px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 11px;
+        line-height: 1.5;
+        user-select: text;
+      }
+      #${GUI_ID} .tk-screen::-webkit-scrollbar { width: 6px; }
+      #${GUI_ID} .tk-screen::-webkit-scrollbar-thumb { background: #334155; border-radius: 99px; }
+      #${GUI_ID} .tk-ans-card {
+        padding: 6px 7px;
+        border-bottom: 1px solid rgba(30, 41, 59, 0.9);
+      }
+      #${GUI_ID} .tk-ans-card:last-child { border-bottom: none; }
+      #${GUI_ID} .tk-ans-key { color: #4ade80; font-weight: 700; }
+      #${GUI_ID} .tk-ans-tag {
+        display: inline-block;
+        padding: 1px 6px;
+        border-radius: 5px;
+        font-size: 10px;
+        font-weight: 700;
+        margin-left: 5px;
+        background: rgba(56, 189, 248, 0.15);
+        color: #38bdf8;
+      }
+      #${GUI_ID} .tk-ans-stem { color: #94a3b8; font-size: 10.5px; margin-top: 2px; }
+      #${GUI_ID} .tk-info-kv {
+        display: flex;
+        justify-content: space-between;
+        padding: 5px 4px;
+        border-bottom: 1px solid rgba(30, 41, 59, 0.8);
+      }
+      #${GUI_ID} .tk-info-kv span:first-child { color: #94a3b8; }
+      #${GUI_ID} .tk-info-kv span:last-child { color: #38bdf8; font-weight: 700; }
+      #${GUI_ID} .c-ok { color: #4ade80; }
+      #${GUI_ID} .c-warn { color: #fbbf24; }
+      #${GUI_ID} .c-err { color: #f87171; }
+      #${GUI_ID} .c-info { color: #38bdf8; }
+
+      /* Footer */
+      #${GUI_ID} .tk-ftr {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 7px 14px;
+        background: rgba(2, 6, 23, 0.9);
+        border-top: 1px solid rgba(148, 163, 184, 0.12);
+        font-size: 10.5px;
+        color: #64748b;
+      }
+      #${GUI_ID} .tk-ftr b { color: #a855f7; }
+    </style>
+
+    <div class="tk-hdr" id="tk-drag">
+      <div class="tk-brand">
+        <div class="tk-logo">TK</div>
+        <div>
+          <div class="tk-title-row">
+            <span class="tk-led"></span>
+            <span>TK TOOL</span>
+          </div>
+          <div class="tk-sub" id="tk-sub-status">Cyber Automation Suite • Ready</div>
+        </div>
+      </div>
+      <div class="tk-win-actions">
+        <button class="tk-ico-btn" id="tk-pin" title="Neo góc">📌</button>
+        <button class="tk-ico-btn" id="tk-min" title="Thu gọn">─</button>
+        <button class="tk-ico-btn close" id="tk-close" title="Đóng">✕</button>
+      </div>
+    </div>
+
+    <div class="tk-body">
+      <div class="tk-prog-wrap">
+        <div class="tk-prog-top">
+          <span>Tiến độ Auto-loop</span>
+          <b id="tk-prog-txt">0 / 0 (0%)</b>
+        </div>
+        <div class="tk-track"><div class="tk-bar" id="tk-prog-bar"></div></div>
+      </div>
+
+      <div class="tk-kpis">
+        <div class="tk-kpi">
+          <div class="tk-kpi-val" id="k-api">0</div>
+          <div class="tk-kpi-lbl">Câu API</div>
+        </div>
+        <div class="tk-kpi">
+          <div class="tk-kpi-val green" id="k-ans">0</div>
+          <div class="tk-kpi-lbl">Đã làm</div>
+        </div>
+        <div class="tk-kpi">
+          <div class="tk-kpi-val purple" id="k-dom">0</div>
+          <div class="tk-kpi-lbl">Nhóm DOM</div>
+        </div>
+        <div class="tk-kpi">
+          <div class="tk-kpi-val amber" id="k-st">READY</div>
+          <div class="tk-kpi-lbl">Trạng thái</div>
+        </div>
+      </div>
+
+      <div class="tk-cfg">
+        <div class="tk-row">
+          <label for="tk-mode">Chế độ chạy:</label>
+          <select id="tk-mode">
+            <option value="auto">Auto-loop toàn bài</option>
+            <option value="single">Giải câu hiện tại</option>
+            <option value="mark">Chỉ chọn / Highlight</option>
+          </select>
+        </div>
+        <div class="tk-row">
+          <label for="tk-delay">Delay Kiểm tra: <b id="lbl-delay" style="color:#38bdf8">800ms</b></label>
+          <input id="tk-delay" type="range" min="150" max="2500" step="50" value="800" />
+        </div>
+        <div class="tk-row">
+          <label for="tk-max">Giới hạn lượt tối đa:</label>
+          <input id="tk-max" type="number" class="tk-num" min="1" max="300" value="60" />
+        </div>
+        <div class="tk-checks">
+          <label class="tk-chk"><input type="checkbox" id="chk-autostart" checked /> Tự chạy khi mở</label>
+          <label class="tk-chk"><input type="checkbox" id="chk-autocopy" checked /> Tự copy đáp án</label>
+          <label class="tk-chk"><input type="checkbox" id="chk-scroll" checked /> Tự cuộn tới đáp án</label>
+        </div>
+      </div>
+
+      <div class="tk-btns">
+        <button class="tk-btn b-green" id="btn-run">▶ Chạy Auto</button>
+        <button class="tk-btn b-blue" id="btn-once">⚡ 1 Câu</button>
+        <button class="tk-btn b-red" id="btn-stop">■ Dừng</button>
+        <button class="tk-btn b-purple" id="btn-reload">🔄 Tải lại API</button>
+        <button class="tk-btn b-slate" id="btn-copy">📋 Copy All</button>
+        <button class="tk-btn b-slate" id="btn-clear">🧹 Xóa Log</button>
+      </div>
+
+      <div class="tk-tabs">
+        <button class="tk-tab active" data-tab="log">📡 Console</button>
+        <button class="tk-tab" data-tab="ans">📝 Đáp án (<span id="ans-badge-cnt">0</span>)</button>
+        <button class="tk-tab" data-tab="info">⚙️ Thông tin</button>
+      </div>
+
+      <input type="text" class="tk-search" id="tk-filter" placeholder="🔍 Lọc đáp án hoặc nhật ký..." />
+
+      <div class="tk-screen" id="scr-log"></div>
+      <div class="tk-screen" id="scr-ans" style="display:none;"></div>
+      <div class="tk-screen" id="scr-info" style="display:none;"></div>
+    </div>
+
+    <div class="tk-ftr">
+      <span><b>TK TOOL</b> • v2.0</span>
+      <span id="tk-clock">00:00:00</span>
+    </div>
+  `;
+  document.body.appendChild(panel);
+
+  const $ = (s) => panel.querySelector(s);
+  const scrLog = $('#scr-log');
+  const scrAns = $('#scr-ans');
+  const scrInfo = $('#scr-info');
+
+  // ==================== STATE & LOGGING ====================
+  const tkState = {
+    running: false,
+    stopped: false,
+    mode: 'auto',
+    doneDelay: 800,
+    maxQuestions: 60,
+    autoStart: true,
+    autoCopy: true,
+    autoScroll: true,
+    apiItems: [],
+    rows: [],
+    formattedText: '',
+    loopAnswered: 0,
+    domGroupsCount: 0,
+    filledFills: new Set(),
+    activeTab: 'log',
+    filterQuery: ''
+  };
+
+  const logEntries = [];
+
+  const renderLogView = () => {
+    const q = tkState.filterQuery.trim().toLowerCase();
+    scrLog.innerHTML = '';
+    logEntries
+      .filter((e) => !q || e.text.toLowerCase().includes(q))
+      .forEach((e) => {
+        const div = document.createElement('div');
+        if (e.cls) div.className = e.cls;
+        div.textContent = e.text;
+        scrLog.appendChild(div);
+      });
+    scrLog.scrollTop = scrLog.scrollHeight;
+  };
+
+  const log = (...a) => {
+    console.log(...a);
+    const raw = a.map((x) => (typeof x === 'object' ? JSON.stringify(x) : String(x))).join(' ');
+    let cls = '';
+    if (raw.includes('❌')) cls = 'c-err';
+    else if (raw.includes('⚠️') || raw.includes('⏳')) cls = 'c-warn';
+    else if (raw.includes('✅') || raw.includes('🏁')) cls = 'c-ok';
+    else if (raw.includes('🔎') || raw.includes('📋') || raw.includes('🤖')) cls = 'c-info';
+
+    const ts = new Date().toLocaleTimeString('vi-VN', { hour12: false });
+    const entry = { cls, text: `[${ts}] ${raw}` };
+    logEntries.push(entry);
+
+    if (tkState.activeTab === 'log') {
+      const q = tkState.filterQuery.trim().toLowerCase();
+      if (!q || entry.text.toLowerCase().includes(q)) {
+        const div = document.createElement('div');
+        if (cls) div.className = cls;
+        div.textContent = entry.text;
+        scrLog.appendChild(div);
+        scrLog.scrollTop = scrLog.scrollHeight;
+      }
+    }
+  };
+
+  const updateStats = (stText) => {
+    const total = tkState.apiItems.length;
+    const done = tkState.loopAnswered;
+    const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+
+    $('#k-api').textContent = total;
+    $('#k-ans').textContent = done;
+    $('#k-dom').textContent = tkState.domGroupsCount;
+    $('#ans-badge-cnt').textContent = total;
+    if (stText) {
+      $('#k-st').textContent = stText;
+      $('#tk-sub-status').textContent = `TK TOOL • ${stText}`;
+    }
+    $('#tk-prog-txt').textContent = `${done} / ${total} (${pct}%)`;
+    $('#tk-prog-bar').style.width = `${pct}%`;
+    panel.classList.toggle('running', tkState.running);
+  };
+
+  const renderAnswersTab = () => {
+    const q = tkState.filterQuery.trim().toLowerCase();
+    scrAns.innerHTML = '';
+    tkState.apiItems.forEach((it, i) => {
+      const pageNo = String(i + 1);
+      let kindTag = 'MCQ';
+      let ansStr = '';
+      if (it.tf && it.tf.length) {
+        kindTag = 'ĐÚNG/SAI';
+        ansStr = it.tf.map((b, k) => `${'abcd'[k] || k + 1})${b ? 'Đ' : 'S'}`).join(' ');
+      } else if (it.correctIdx < 0) {
+        kindTag = 'ĐIỀN';
+        ansStr = String(it.fill ?? '');
+      } else {
+        const letter = 'ABCD'[it.correctIdx] || String(it.correctIdx + 1);
+        ansStr = `${letter}. ${(it.options[it.correctIdx] || '').replace(/\s+/g, ' ').trim()}`;
+      }
+      const stemShort = (it.stem || '').slice(0, 85);
+      const hay = `câu ${pageNo} ${ansStr} ${stemShort} ${kindTag}`.toLowerCase();
+      if (q && !hay.includes(q)) return;
+
+      const card = document.createElement('div');
+      card.className = 'tk-ans-card';
+      card.innerHTML = `
+        <div>
+          <b>Câu ${pageNo}:</b>
+          <span class="tk-ans-key">${ansStr}</span>
+          <span class="tk-ans-tag">${kindTag}</span>
+        </div>
+        <div class="tk-ans-stem">${stemShort}</div>
+      `;
+      scrAns.appendChild(card);
+    });
+  };
+
+  const renderInfoTab = () => {
+    const dp = window.data_practice || {};
+    const infoRows = [
+      ['Tool Name', 'TK TOOL v2.0'],
+      ['id_subject', String(dp.id_subject || 3)],
+      ['id_skill / category', String(dp.id_category || 5099276443)],
+      ['cv_q', String(dp.cv_q || 1)],
+      ['Roots quét được', String(roots.length)],
+      ['Tổng câu API', String(tkState.apiItems.length)],
+      ['Đã xử lý', String(tkState.loopAnswered)]
+    ];
+    scrInfo.innerHTML = infoRows
+      .map(([k, v]) => `<div class="tk-info-kv"><span>${k}</span><span>${v}</span></div>`)
+      .join('');
+  };
+
+  // ==================== GUI INTERACTIONS ====================
+  (() => {
+    const hdr = $('#tk-drag');
+    let drag = false, dx = 0, dy = 0;
+    hdr.addEventListener('mousedown', (e) => {
+      if (e.target.closest('button')) return;
+      drag = true;
+      const r = panel.getBoundingClientRect();
+      dx = e.clientX - r.left;
+      dy = e.clientY - r.top;
+    });
+    document.addEventListener('mousemove', (e) => {
+      if (!drag) return;
+      panel.style.left = `${Math.max(0, e.clientX - dx)}px`;
+      panel.style.top = `${Math.max(0, e.clientY - dy)}px`;
+      panel.style.right = 'auto';
+    });
+    document.addEventListener('mouseup', () => { drag = false; });
+  })();
+
+  panel.querySelectorAll('.tk-tab').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      panel.querySelectorAll('.tk-tab').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      tkState.activeTab = btn.dataset.tab;
+      scrLog.style.display = tkState.activeTab === 'log' ? 'block' : 'none';
+      scrAns.style.display = tkState.activeTab === 'ans' ? 'block' : 'none';
+      scrInfo.style.display = tkState.activeTab === 'info' ? 'block' : 'none';
+      if (tkState.activeTab === 'ans') renderAnswersTab();
+      if (tkState.activeTab === 'info') renderInfoTab();
+    });
+  });
+
+  $('#tk-filter').addEventListener('input', (e) => {
+    tkState.filterQuery = e.target.value;
+    if (tkState.activeTab === 'log') renderLogView();
+    else if (tkState.activeTab === 'ans') renderAnswersTab();
+  });
+
+  $('#tk-pin').addEventListener('click', () => {
+    panel.style.left = 'auto';
+    panel.style.top = '16px';
+    panel.style.right = '16px';
+    log('📌 Đã neo TK TOOL về góc trên bên phải.', 'c-info');
+  });
+  $('#tk-min').addEventListener('click', () => panel.classList.toggle('collapsed'));
+  $('#tk-close').addEventListener('click', () => {
+    tkState.stopped = true;
+    panel.remove();
+  });
+  $('#tk-mode').addEventListener('change', (e) => {
+    tkState.mode = e.target.value;
+    log(`⚙️ Chế độ: ${e.target.options[e.target.selectedIndex].text}`);
+  });
+  $('#tk-delay').addEventListener('input', (e) => {
+    tkState.doneDelay = Number(e.target.value);
+    $('#lbl-delay').textContent = `${tkState.doneDelay}ms`;
+  });
+  $('#tk-max').addEventListener('change', (e) => {
+    const v = parseInt(e.target.value, 10);
+    tkState.maxQuestions = Number.isFinite(v) && v > 0 ? v : 60;
+    e.target.value = tkState.maxQuestions;
+  });
+  $('#chk-autostart').addEventListener('change', (e) => { tkState.autoStart = e.target.checked; });
+  $('#chk-autocopy').addEventListener('change', (e) => { tkState.autoCopy = e.target.checked; });
+  $('#chk-scroll').addEventListener('change', (e) => { tkState.autoScroll = e.target.checked; });
+
+  setInterval(() => {
+    const clk = $('#tk-clock');
+    if (clk) clk.textContent = new Date().toLocaleTimeString('vi-VN', { hour12: false });
+  }, 1000);
+
+  // ==================== CORE ENGINE (NGUYÊN BẢN ngon_3.txt) ====================
+  const KEY = "1047823200";
+  const csrf = (document.querySelector('meta[name="csrf-token"]') || {}).content || "";
+  const clean = (s) => (s || "").replace(/\s+/g, " ").trim();
+  const parseTop = (el) => { const m = (el.getAttribute("style") || "").match(/top:\s*(-?[\d.]+)em/); return m ? parseFloat(m[1]) : 0; };
+
+  const mfracStr = (mfracEl) => {
+    const kids = [...mfracEl.querySelectorAll(".vlist > span[style*='top']")]
+      .filter((el) => clean(el.textContent).length > 0);
+    if (kids.length < 2) return null;
+    const numEl = kids.reduce((a, b) => (parseTop(b) < parseTop(a) ? b : a));
+    const denEl = kids.reduce((a, b) => (parseTop(b) > parseTop(a) ? b : a));
+    const num = clean(numEl.textContent), den = clean(denEl.textContent);
+    if (!num || !den) return null;
+    return "\\dfrac{" + num + "}{" + den + "}";
+  };
+
+  const katexExprStr = (katexEl) => {
+    const html = katexEl.querySelector(".katex-html") || katexEl;
+    let s = "";
+    const walk = (node) => {
+      for (const child of node.childNodes) {
+        if (child.nodeType === 3) { s += child.textContent; continue; }
+        if (child.nodeType !== 1) continue;
+        const el = child;
+        if (el.classList && el.classList.contains("mfrac")) {
+          const f = mfracStr(el);
+          s += f != null ? f : clean(el.textContent);
+          continue;
+        }
+        if (el.classList && (el.classList.contains("frac-line") ||
+            el.classList.contains("vlist-s") || el.classList.contains("pstrut") ||
+            el.classList.contains("nulldelimiter") || el.classList.contains("mspace") ||
+            el.classList.contains("rule"))) continue;
+        walk(el);
+      }
+    };
+    walk(html);
+    return clean(s);
+  };
+
+  const katexText = (node) => {
+    const clone = node.cloneNode(true);
+    clone.querySelectorAll(".mark").forEach((m) => m.remove());
+    clone.querySelectorAll(".katex-mathml").forEach((m) => m.remove());
+    clone.querySelectorAll(".katex").forEach((k) => {
+      const ann = k.querySelector('annotation[encoding="application/x-tex"]');
+      if (ann) { k.replaceWith(document.createTextNode(ann.textContent)); return; }
+      k.replaceWith(document.createTextNode(katexExprStr(k)));
+    });
+    return clean(clone.textContent);
+  };
+
+  const decodeB64Xor = (b64) => {
+    try {
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++)
+        bytes[i] = bin.charCodeAt(i) ^ KEY.charCodeAt(i % KEY.length);
+      return new TextDecoder("utf-8").decode(bytes);
+    } catch (e) { return b64; }
+  };
+
+  const collectRoots = () => {
+    const roots = [];
+    const seen = new Set();
+    const addRoot = (r) => { if (r && !seen.has(r)) { seen.add(r); roots.push(r); } };
+    const walkRoot = (r) => {
+      addRoot(r);
+      let all = [];
+      try { all = r.querySelectorAll("*"); } catch (e) { return; }
+      for (const el of all) if (el.shadowRoot) walkRoot(el.shadowRoot);
+    };
+    walkRoot(document);
+    for (const f of document.querySelectorAll("iframe")) {
+      try { if (f.contentDocument) walkRoot(f.contentDocument); } catch (e) {}
+    }
+    return roots;
+  };
+
+  let roots = collectRoots();
+  let deepAll = (sel) => {
+    const out = [];
+    for (const r of roots) { try { out.push(...r.querySelectorAll(sel)); } catch (e) {} }
+    return out;
+  };
+
+  const TEXTAREA = ["textarea", "input[type=text]", "input:not([type])", "input[type=number]", "[contenteditable=true]"].join(",");
+  const FILL_ANY = "input[data-accept], input[data-fillme-placeholder], input[placeholder='?'], " + TEXTAREA;
+
+  const unify = (s) => String(s || "")
+    .replace(/[\u2212\u2013\u2014\u2015]/g, "-")
+    .replace(/\u00D7/g, "*").replace(/\u22C5/g, "*")
+    .replace(/\u00F7/g, "/");
+  const norm = (s) => unify(s).toLowerCase()
+    .replace(/\[img:[^\]]*\]/g, "").replace(/https?:\/\/\S+/g, "")
+    .replace(/\\[a-z]+/g, "")
+    .replace(/[{}\[\]]/g, "")
+    .replace(/\$/g, "").replace(/@\w+(\.\w+)?@/g, "x").replace(/\s+/g, "");
+  const fracKey = (s) => {
+    let x = unify(s).toLowerCase();
+    x = x.replace(/\\(?:d|t)?frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g, "($1)/($2)");
+    x = x.replace(/\\[a-z]+/g, "");
+    x = x.replace(/[{}\[\]]/g, "");
+    x = x.replace(/\$/g, "").replace(/@\w+(\.\w+)?@/g, "x").replace(/\s+/g, "");
+    x = x.replace(/\(([^()]*)\)\/\(([^()]*)\)/g, "$1/$2");
+    x = x.replace(/(\d+)\s*\/\s*(\d+)/g, "$1/$2");
+    return x.replace(/[^0-9a-z\/*:+\-.=x]/g, "");
+  };
+  const bigrams = (s) => { const m = new Map(); for (let i = 0; i < s.length - 1; i++) { const k = s.slice(i, i + 2); m.set(k, (m.get(k) || 0) + 1); } return m; };
+  const dice = (a, b) => {
+    if (!a || !b) return 0; if (a === b) return 1;
+    if (a.length < 3 || b.length < 3) return 0;
+    const A = bigrams(a), B = bigrams(b); let hit = 0, na = 0, nb = 0;
+    A.forEach((v, k) => { na += v; if (B.has(k)) hit += Math.min(v, B.get(k)); });
+    B.forEach((v) => (nb += v));
+    return (2 * hit) / (na + nb);
+  };
+  const numSim = (a, b) => {
+    const fa = fracKey(a), fb = fracKey(b);
+    if (fa && fa === fb) return 1;
+    return dice(norm(a), norm(b));
+  };
+  const optSetScoreSim = (domTexts, apiTexts) => {
+    if (!domTexts.length || !apiTexts.length) return 0;
+    let hit = 0;
+    for (const d of domTexts) { let best = 0; for (const a of apiTexts) best = Math.max(best, numSim(d, a)); hit += best; }
+    return hit / Math.max(domTexts.length, apiTexts.length);
+  };
+
+  const loadApiQuestions = async () => {
+    const dp = window.data_practice || {};
+    let ids = Array.isArray(dp.list_id_quiz) && dp.list_id_quiz.length ? dp.list_id_quiz : null;
+    if (!ids && Array.isArray(dp.list_all) && dp.list_all.length)
+      ids = dp.list_all.map((x) => x.id_script).filter(Boolean);
+    if (!ids) {
+      for (const s of document.scripts) {
+        const t = s.textContent || "";
+        const m = t.match(/list_id_quiz\s*:\s*\[([^\]]*)\]/);
+        if (m) { ids = [...m[1].matchAll(/['"](\d+)['"]/g)].map((x) => x[1]); break; }
+      }
+    }
+    if (!ids || !ids.length) { log("❌ Không tìm thấy data_practice.list_id_quiz"); return false; }
+    log("📋 Số câu:", ids.length);
+
+    const body = [
+      ...ids.map((v, i) => `qlib_list[${i}]=${encodeURIComponent(v)}`),
+      `id_subject=${dp.id_subject || 3}`,
+      `id_skill=${dp.id_category || 5099276443}`,
+      `cv_q=${dp.cv_q || 1}`,
+      "encodeXORBase64=true",
+    ].join("&");
+
+    let list;
+    try {
+      const res = await fetch("/course/question/get-question-of-ids", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+          "X-CSRF-TOKEN": csrf,
+          "X-Requested-With": "XMLHttpRequest",
+          Accept: "application/json, text/javascript, */*; q=0.01",
+        },
+        credentials: "same-origin",
+        body,
+      });
+      list = await res.json();
+    } catch (e) { log("❌ Gọi API thất bại:", e.message || e); return false; }
+    if (!Array.isArray(list) || !list.length) { log("❌ API trả về rỗng"); return false; }
+    log("✅ Nhận được", list.length, "câu hỏi");
+
+    const htmlToNode = (h) => { const d = document.createElement("div"); d.innerHTML = h; return d; };
+    const walkFill = (n) => {
+      if (!n || typeof n !== "object") return null;
+      if (n.type === "fillme-input" && n.content != null) return String(n.content);
+      for (const k of Object.keys(n)) {
+        const v = n[k];
+        if (Array.isArray(v)) { for (const it of v) { const r = walkFill(it); if (r != null) return r; } }
+        else if (v && typeof v === "object") { const r = walkFill(v); if (r != null) return r; }
+      }
+      return null;
+    };
+    const walkTF = (n, out) => {
+      if (!n || typeof n !== "object") return;
+      if (n.name === "true-false" && Array.isArray(n.children)) {
+        for (const c of n.children) out.push(c.correct === true);
+        return;
+      }
+      for (const k of Object.keys(n)) {
+        const v = n[k];
+        if (Array.isArray(v)) { for (const it of v) walkTF(it, out); }
+        else if (v && typeof v === "object") walkTF(v, out);
+      }
+    };
+
+    tkState.apiItems = list.map((q) => {
+      const root = htmlToNode(decodeB64Xor(q.content || ""));
+      const ol = root.querySelector("ol.quiz-list");
+      const tfEl = root.querySelector("ol.true-false, .true-false ol, ol[data-key].true-false");
+      const expEl = root.querySelector(".exp");
+      const item = { bankTitle: q.title || "", stem: "", options: [], correctIdx: -1, fill: null, tf: null, exp: clean(expEl ? expEl.textContent : "") };
+      if (tfEl) {
+        item.tf = [];
+        if (q.json_content) {
+          try { walkTF(JSON.parse(decodeB64Xor(q.json_content)), item.tf); } catch (e) {}
+        }
+        const clone = root.cloneNode(true);
+        clone.querySelector(".true-false")?.remove();
+        clone.querySelector(".exp")?.remove();
+        clone.querySelector("pre")?.remove();
+        item.stem = clean(clone.textContent);
+      } else if (ol) {
+        item.options = [...ol.children].map((li, i) => {
+          if (li.classList.contains("correctAnswer")) item.correctIdx = i;
+          return clean(li.textContent);
+        });
+        const clone = root.cloneNode(true);
+        clone.querySelector("ol.quiz-list")?.remove();
+        clone.querySelector(".exp")?.remove();
+        clone.querySelector("pre")?.remove();
+        item.stem = clean(clone.textContent);
+      } else {
+        const clone = root.cloneNode(true);
+        clone.querySelector(".exp")?.remove();
+        clone.querySelector("pre")?.remove();
+        item.stem = clean(clone.textContent);
+        const inp = root.querySelector("input[data-accept]");
+        if (inp) item.fill = inp.getAttribute("data-accept");
+        if (item.fill == null && q.json_content) {
+          try { item.fill = walkFill(JSON.parse(decodeB64Xor(q.json_content))); } catch (e) {}
+        }
+      }
+      return item;
+    });
+
+    tkState.rows = tkState.apiItems.map((it, i) => {
+      const pageNo = String(i + 1);
+      if (it.tf && it.tf.length) {
+        const marked = it.tf.map((b, k) => `${"abcd"[k] || k + 1})${b ? "Đ" : "S"}`).join(" ");
+        return { Câu: pageNo, "Đáp án": "(Đúng/Sai) " + marked, "Nội dung": it.stem.slice(0, 60) };
+      }
+      if (it.correctIdx < 0) {
+        return { Câu: pageNo, "Đáp án": "(điền) " + it.fill, "Nội dung": it.stem.slice(0, 70) };
+      }
+      const letter = "ABCD"[it.correctIdx] || String(it.correctIdx + 1);
+      return {
+        Câu: pageNo,
+        "Đáp án": letter,
+        "Nội dung đáp án": clean(it.options[it.correctIdx] || "").slice(0, 90),
+      };
+    });
+
+    tkState.formattedText = tkState.rows.map((r) => {
+      if (r["Đáp án"].startsWith("(điền)") || r["Đáp án"].startsWith("(Đúng/Sai)"))
+        return `Câu ${r["Câu"]}: ${r["Đáp án"]}`;
+      return `Câu ${r["Câu"]}: ${r["Đáp án"]}. ${r["Nội dung đáp án"]}`;
+    }).join("\n");
+
+    tkState.filledFills.clear();
+    renderAnswersTab();
+    renderInfoTab();
+    updateStats();
+    return true;
+  };
+
+  const findBtn = (id) => {
+    for (const r of collectRoots()) {
+      try {
+        const el = r.querySelector("#" + id);
+        if (el && el.getClientRects && el.getClientRects().length) return el;
+      } catch (e) {}
+    }
+    for (const r of collectRoots()) {
+      try { const el = r.querySelector("#" + id); if (el) return el; } catch (e) {}
+    }
+    return null;
+  };
+
+  const idxSignature = () => {
+    const roots2 = collectRoots();
+    const all = (sel) => { const o = []; for (const r of roots2) { try { o.push(...r.querySelectorAll(sel)); } catch (e) {} } return o; };
+    const opts = all(".qselect");
+    const fill = all("input[data-accept], .fill-me input");
+    const tf = all(".tf-row");
+    if (opts.length) { const o = opts[0]; const ind = o.getAttribute("ind") ?? o.getAttribute("data-ind"); return "mcq:" + ind + ":" + katexText(o).slice(0, 40); }
+    if (tf.length) { const t = all(".true-false")[0]; return "tf:" + katexText(t || tf[0]).slice(0, 40); }
+    if (fill.length) return "fill:" + (fill[0].getAttribute("data-accept") || katexText(fill[0].closest(".itemx") || fill[0]).slice(0, 40));
+    return "";
+  };
+
+  const waitFor = async (pred, ms, poll = 250) => {
+    const t0 = Date.now();
+    while (Date.now() - t0 < ms) {
+      if (tkState.stopped) return false;
+      if (pred()) return true;
+      await new Promise((r) => setTimeout(r, poll));
+    }
+    return false;
+  };
+
+  const groupBy = (els, getKey) => {
+    const map = new Map();
+    for (const el of els) {
+      let k = null; try { k = getKey(el); } catch (e) {}
+      if (!k) k = el;
+      if (!map.has(k)) map.set(k, []);
+      map.get(k).push(el);
+    }
+    return [...map.values()];
+  };
+
+  const isVisible = (el) => {
+    if (!el) return false;
+    try {
+      if (el.getClientRects && el.getClientRects().length) return true;
+      const body = document.body;
+      if (body && body.getClientRects && body.getClientRects().length === 0) return true;
+      return false;
+    } catch (e) { return true; }
+  };
+
+  const textOf = (node, dropSel) => {
+    if (!node) return "";
+    try {
+      const wrap = document.createElement("div");
+      wrap.appendChild(node.cloneNode(true));
+      wrap.querySelectorAll(dropSel).forEach((x) => x.remove());
+      return norm(katexText(wrap));
+    } catch (e) { return ""; }
+  };
+
+  const stemNear = (el, dropSel) => {
+    const quick = el.closest(".question-content") || el.closest(".itemx") || el.closest(".card-body");
+    if (quick) { const s = textOf(quick, dropSel); if (s.length >= 8) return s; }
+    const base = "input, textarea, .qselect, .quiz-list, .exp, pre, [contenteditable], .mark";
+    let node = el, best = "";
+    for (let i = 0; i < 12 && node; i++) {
+      let parent; try { parent = node.parentElement || (node.parentNode && node.parentNode.host) || null; } catch (e) { parent = null; }
+      if (!parent) break;
+      let s = textOf(parent, base);
+      s = s.replace(/trảlời:?/g, "").replace(/answer:?/g, "").trim();
+      if (s.length >= 12 && !/^câu\d+\s*đ/i.test(s)) { best = s; break; }
+      node = parent;
+    }
+    return best || norm(el.getAttribute && (el.getAttribute("data-accept") || ""));
+  };
+
+  const realClick = (el) => {
+    if (!el) return false;
+    try {
+      const r = el.getBoundingClientRect();
+      const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      const opts = { bubbles: true, cancelable: true, composed: true, view: window, clientX: cx, clientY: cy };
+      el.dispatchEvent(new PointerEvent("pointerdown", opts));
+      el.dispatchEvent(new MouseEvent("mousedown", opts));
+      el.dispatchEvent(new PointerEvent("pointerup", opts));
+      el.dispatchEvent(new MouseEvent("mouseup", opts));
+      el.dispatchEvent(new MouseEvent("click", opts));
+    } catch (e) { try { el.click(); } catch (e2) {} }
+    return true;
+  };
+
+  const setNativeValue = (el, value) => {
+    if (!el) return false;
+    try { el.focus(); } catch (e) {}
+    try {
+      const proto = Object.getPrototypeOf(el);
+      const desc = Object.getOwnPropertyDescriptor(proto, "value");
+      if (desc && desc.set) desc.set.call(el, value); else el.value = value;
+    } catch (e) { try { el.value = value; } catch (e2) {} }
+    const fire = (type, Ctor) => {
+      try { el.dispatchEvent(new Ctor(type, { bubbles: true, cancelable: true, composed: true, data: value, inputType: "insertText" })); }
+      catch (e) { try { el.dispatchEvent(new Event(type, { bubbles: true, composed: true })); } catch (e2) {} }
+    };
+    fire("beforeinput", InputEvent);
+    fire("input", InputEvent);
+    fire("change", Event);
+    fire("keyup", KeyboardEvent);
+    try { el.blur(); } catch (e) {}
+    return true;
+  };
+
+  const answerCurrentOnce = () => {
+    const roots2 = collectRoots();
+    const all = (sel) => { const o = []; for (const r of roots2) { try { o.push(...r.querySelectorAll(sel)); } catch (e) {} } return o; };
+
+    const tfRowsAll = all("tr.tf-row").filter(isVisible);
+    if (tfRowsAll.length) {
+      const rows = tfRowsAll.sort((a, b) => {
+        try { return a.getBoundingClientRect().top - b.getBoundingClientRect().top; } catch (e) { return 0; }
+      });
+      const tfg = {
+        kind: "tf",
+        rows: rows.map((r) => {
+          const spans = [...r.querySelectorAll("[data-tf-value]")];
+          const box = { el: r, spans };
+          box.trueEl = spans.find((s) => s.getAttribute("data-tf-value") === "1");
+          box.falseEl = spans.find((s) => s.getAttribute("data-tf-value") === "0");
+          const clause = r.querySelector(".clause");
+          box.text = clean(clause ? clause.textContent : r.textContent);
+          return box;
+        }),
+      };
+      const tfStem = stemNear(rows[0], ".true-false, #true-false, .tf-row, .exp, pre");
+      let best = { s: -1, j: -1 };
+      tkState.apiItems.forEach((it, j) => {
+        if (!it.tf || !it.tf.length) return;
+        let s = dice(tfStem, norm(it.stem));
+        if (it.tf.length !== tfg.rows.length) s -= 0.15;
+        if (s > best.s) best = { s, j };
+      });
+      if (best.j >= 0) {
+        const it = tkState.apiItems[best.j];
+        const clicks = [];
+        for (let k = 0; k < tfg.rows.length; k++) {
+          const want = it.tf[k];
+          const row = tfg.rows[k];
+          const target = want ? row.trueEl : row.falseEl;
+          if (target) {
+            target.style.outline = "3px solid #22c55e";
+            if (tkState.autoScroll) { try { target.scrollIntoView({ block: "center" }); } catch (e) {} }
+            realClick(target);
+            clicks.push(target);
+          }
+        }
+        if (clicks.length) return { ok: true, kind: "tf", els: clicks, want: it.tf.slice() };
+      }
+    }
+
+    const qGroups = groupBy(all(".qselect"), (el) =>
+      el.closest(".question-content") || el.closest(".itemx") || el.closest(".card-body") || el.parentElement);
+    const mcqGroups = qGroups
+      .map((els) => els.filter(isVisible))
+      .filter((els) => els.length >= 2)
+      .sort((a, b) => {
+        try { return a[0].getBoundingClientRect().top - b[0].getBoundingClientRect().top; } catch (e) { return 0; }
+      });
+
+    tkState.domGroupsCount = mcqGroups.length + (all(FILL_ANY).filter(isVisible).length ? 1 : 0) + (tfRowsAll.length ? 1 : 0);
+    updateStats();
+
+    let g = null;
+    if (mcqGroups.length) {
+      const els = mcqGroups[0];
+      g = {
+        kind: "mcq",
+        domOpts: els.map((o) => ({ el: o, ind: o.getAttribute("ind") ?? o.getAttribute("data-ind"), text: katexText(o) })),
+        stem: stemNear(els[0], ".qselect, .quiz-list, .exp, pre"),
+      };
+    } else {
+      const fills = all(FILL_ANY).filter(isVisible);
+      if (fills.length) {
+        const inp = fills[0];
+        g = { kind: "fill", input: inp, stem: stemNear(inp, "input, textarea, .qselect, .quiz-list, .exp, pre, [contenteditable]") };
+      }
+    }
+    if (!g) return 0;
+
+    let best = { s: 0, j: -1 };
+    if (g.kind === "mcq") {
+      const domTexts = g.domOpts.map((o) => o.text);
+      tkState.apiItems.forEach((it, j) => {
+        if (!it.options.length) return;
+        const sOpt = optSetScoreSim(domTexts, it.options);
+        const sStem = g.stem ? dice(g.stem, norm(it.stem)) : 0;
+        const score = g.stem ? 0.9 * sOpt + 0.1 * sStem : sOpt;
+        if (score > best.s) best = { s: score, j };
+      });
+    } else {
+      const lettersOf = (s) => (s || "").toLowerCase().replace(/\\[a-z]+/g, " ").replace(/[0-9@{}()\[\]_^\\/;,.\-+*=:]/g, " ").replace(/[^a-zà-ỹđ\s]/g, " ").replace(/\s+/g, " ").trim();
+      const domLetters = lettersOf(g.stem || "");
+      tkState.apiItems.forEach((it, j) => {
+        if (it.correctIdx >= 0) return;
+        const sRaw = dice(g.stem || "", norm(it.stem));
+        const sLet = domLetters ? dice(domLetters, lettersOf(it.stem)) : 0;
+        const s = Math.max(sRaw, sLet);
+        if (s > best.s) best = { s, j };
+      });
+      if (best.j < 0 || (g.stem && best.s < 0.25)) {
+        const only = tkState.apiItems.filter((it) => it.correctIdx < 0);
+        if (only.length === 1) best = { s: 1, j: tkState.apiItems.indexOf(only[0]) };
+        else if (best.j >= 0) { }
+        else {
+          const done = new Set(tkState.filledFills);
+          const next = only.find((it) => !done.has(tkState.apiItems.indexOf(it)));
+          if (next) best = { s: 0.2, j: tkState.apiItems.indexOf(next) };
+        }
+      }
+    }
+    if (best.j < 0) return { ok: false };
+    const it = tkState.apiItems[best.j];
+
+    if (g.kind === "fill" || it.correctIdx < 0) {
+      const inp = g.input;
+      if (inp) {
+        inp.style.outline = "3px solid #22c55e";
+        if (it.fill != null) {
+          setNativeValue(inp, String(it.fill));
+          tkState.filledFills.add(best.j);
+          return { ok: true, kind: "fill", input: inp, want: String(it.fill) };
+        }
+      }
+      return { ok: false };
+    }
+
+    const apiAns = it.options[it.correctIdx] || "";
+    let pos = -1, posD = 0;
+    g.domOpts.forEach((o, i) => {
+      const d = numSim(o.text, apiAns);
+      const indBonus = (o.ind != null && parseInt(o.ind, 10) === it.correctIdx) ? 0.05 : 0;
+      const d2 = d + indBonus;
+      if (d2 > posD) { posD = d2; pos = i; }
+    });
+    if (pos < 0 || posD < 0.5) {
+      const byInd = g.domOpts.findIndex((o) => o.ind != null && parseInt(o.ind, 10) === it.correctIdx);
+      if (byInd >= 0) pos = byInd;
+    }
+    if (pos >= 0) {
+      const el = g.domOpts[pos].el;
+      el.style.outline = "3px solid #22c55e";
+      el.style.outlineOffset = "2px";
+      el.style.borderRadius = "8px";
+      if (tkState.autoScroll) { try { el.scrollIntoView({ block: "center" }); } catch (e) {} }
+      realClick(el);
+      return { ok: true, kind: "mcq", el, ind: g.domOpts[pos].ind };
+    }
+    return { ok: false };
+  };
+
+  const answerRegistered = (res) => {
+    if (!res || !res.ok) return false;
+    if (res.kind === "fill") {
+      try { return String(res.input.value) === String(res.want); } catch (e) { return true; }
+    }
+    if (res.kind === "tf") {
+      const els = res.els || [];
+      if (!els.length) return false;
+      const okAll = els.every((el) => {
+        const cls = (el.className || "") + " " + (el.getAttribute("class") || "");
+        return /selected|correct|xcorrect|active|checked/i.test(cls);
+      });
+      return okAll ? true : null;
+    }
+    const el = res.el;
+    if (!el) return false;
+    const cls = (el.className || "") + " " + (el.getAttribute("class") || "");
+    if (/select|active|checked|chosen|correct|picked/i.test(cls)) return true;
+    if (el.getAttribute("aria-checked") === "true" || el.getAttribute("aria-selected") === "true") return true;
+    return null;
+  };
+
+  const hasAnyQ = () => {
+    roots = collectRoots();
+    deepAll = (sel) => { const o = []; for (const r of roots) { try { o.push(...r.querySelectorAll(sel)); } catch (e) {} } return o; };
+    return !!(deepAll(".qselect").length || deepAll(FILL_ANY).length || deepAll(".tf-row").length);
+  };
+
+  const copyFormatted = async () => {
+    if (!tkState.formattedText) return;
+    try {
+      await navigator.clipboard.writeText(tkState.formattedText);
+      log("✅ Đã copy vào clipboard");
+    } catch (e) {
+      try { copy(tkState.formattedText); log("✅ Đã copy vào clipboard"); }
+      catch { log("⚠️ Không thể copy tự động, xem ở tab Đáp án."); }
+    }
+  };
+
+  const runEngine = async (singleOnly = false) => {
+    if (tkState.running) return;
+    tkState.running = true;
+    tkState.stopped = false;
+    updateStats('RUN');
+
+    if (!tkState.apiItems.length) {
+      const ok = await loadApiQuestions();
+      if (!ok) {
+        tkState.running = false;
+        updateStats('ERR');
+        return;
+      }
+    }
+
+    const STEP_WAIT = 6000;
+    const loops = singleOnly ? 1 : tkState.maxQuestions;
+
+    if (hasAnyQ()) {
+      if (!singleOnly) log("🤖 Bắt đầu auto-loop (chọn đáp án → Kiểm tra → Tiếp)...");
+      for (let n = 0; n < loops; n++) {
+        if (tkState.stopped) break;
+        await waitFor(() => hasAnyQ(), STEP_WAIT);
+        if (tkState.stopped) break;
+        const sig = idxSignature();
+
+        let res = null;
+        for (let tries = 0; tries < 4; tries++) {
+          res = answerCurrentOnce();
+          if (!res.ok) { await new Promise((r) => setTimeout(r, 300)); continue; }
+          await new Promise((r) => setTimeout(r, 350));
+          const reg = answerRegistered(res);
+          if (reg === true) break;
+          if (reg === null && tries >= 1) break;
+          if (reg === false) await new Promise((r) => setTimeout(r, 300));
+        }
+        if (res && res.ok) {
+          tkState.loopAnswered++;
+          updateStats();
+        }
+
+        if (singleOnly || tkState.mode === 'single' || tkState.mode === 'mark') break;
+
+        const doneBtn = findBtn("btn-done");
+        if (doneBtn) {
+          doneBtn.style.outline = "2px solid #38bdf8";
+          realClick(doneBtn);
+          await new Promise((r) => setTimeout(r, tkState.doneDelay));
+        }
+        if (tkState.stopped) break;
+
+        const nextBtn = findBtn("btn-next");
+        if (!nextBtn) { log("🏁 Không còn nút Tiếp — đã tới câu cuối."); break; }
+        const before = idxSignature();
+        realClick(nextBtn);
+        const advanced = await waitFor(() => idxSignature() !== before || idxSignature() !== sig, STEP_WAIT);
+        if (!advanced && !tkState.stopped) { log("⚠️ Không chuyển được câu (nút Tiếp bị disabled?). Dừng auto-loop."); break; }
+      }
+      if (!singleOnly) log("🤖 Auto-loop xong. Đã trả lời", tkState.loopAnswered, "lượt câu.");
+    } else if (!singleOnly) {
+      log("⚠️ Không tìm thấy câu hỏi trên DOM (trang có thể chỉ render 1 câu/lần). Vẫn in đáp án từ API.");
+    }
+
+    if (tkState.rows.length && !singleOnly) {
+      console.table(tkState.rows);
+      log("\n===== ĐÁP ÁN (" + tkState.apiItems.length + " câu) =====");
+      log(tkState.formattedText);
+      log("\n📌 Chữ cái theo thứ tự gốc; nội dung đáp án là chính xác nhất. Auto-loop đã xử lý " + tkState.loopAnswered + " lượt câu.");
+      if (tkState.autoCopy) await copyFormatted();
+    }
+
+    renderInfoTab();
+    tkState.running = false;
+    updateStats(tkState.stopped ? 'STOP' : 'DONE');
+  };
+
+  // ==================== BUTTON BINDINGS ====================
+  $('#btn-run').addEventListener('click', () => runEngine(false));
+  $('#btn-once').addEventListener('click', () => runEngine(true));
+  $('#btn-stop').addEventListener('click', () => {
+    tkState.stopped = true;
+    updateStats('STOP');
+    log('■ Đã gửi lệnh dừng TK TOOL.', 'c-warn');
+  });
+  $('#btn-reload').addEventListener('click', async () => {
+    tkState.loopAnswered = 0;
+    updateStats('LOAD');
+    await loadApiQuestions();
+    updateStats('READY');
+  });
+  $('#btn-copy').addEventListener('click', async () => {
+    if (!tkState.formattedText) await loadApiQuestions();
+    await copyFormatted();
+  });
+  $('#btn-clear').addEventListener('click', () => {
+    logEntries.length = 0;
+    renderLogView();
+  });
+
+  // ==================== BOOTSTRAP ====================
+  (async () => {
+    updateStats('INIT');
+    roots = collectRoots();
+    log("🔎 Root đã quét:", roots.length, "(document + shadow + iframe)");
+    const ok = await loadApiQuestions();
+    if (!ok) { updateStats('ERR'); return; }
+
+    const waitRender = async (ms) => {
+      const t0 = Date.now();
+      while (Date.now() - t0 < ms) {
+        roots = collectRoots();
+        deepAll = (sel) => { const o = []; for (const r of roots) { try { o.push(...r.querySelectorAll(sel)); } catch (e) {} } return o; };
+        const n = deepAll(".qselect").length + deepAll("input[data-accept]").length + deepAll(".fill-me input").length + deepAll(".tf-row").length;
+        if (n >= 2) return n;
+        await new Promise((r) => setTimeout(r, 400));
+      }
+      return deepAll(".qselect").length;
+    };
+    const found = await waitRender(8000);
+    if (found < 2) log("⏳ Chưa thấy câu hỏi render sau 8s (qselect:", deepAll(".qselect").length + ") — vẫn thử quét.");
+
+    if (tkState.autoStart) {
+      await runEngine(false);
+    } else {
+      updateStats('READY');
+      log('⚡ Sẵn sàng. Bấm "▶ Chạy Auto" để bắt đầu.');
+    }
+  })();
+})();
