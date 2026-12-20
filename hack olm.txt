@@ -266,28 +266,98 @@
       } catch (e) {}
     }
 
+    const groupLis = [...root.querySelectorAll('ul.group-list > li')];
+    if (groupLis.length) {
+      item.groups = groupLis.map(li => {
+        const parts = (li.textContent || '').replace(/\u00a0/g, ' ').split('||').map(x => clean(x)).filter(Boolean);
+        return parts.length > 1 ? { title: parts[0], words: parts.slice(1) } : null;
+      }).filter(Boolean);
+    }
+    if (q.json_content) {
+      try {
+        const jc = JSON.parse(decodeMaybe(q.json_content));
+        const gnText = (n) => {
+          if (!n || typeof n !== 'object') return '';
+          if (typeof n.text === 'string') return n.text;
+          let out = '';
+          if (Array.isArray(n.children)) for (const c of n.children) out += gnText(c);
+          return out;
+        };
+        const gnCollect = (nodes, out) => {
+          if (!Array.isArray(nodes)) return out;
+          for (const n of nodes) {
+            if (n && n.type === 'olm-list-item') out.push(n);
+            if (n && n.children) gnCollect(n.children, out);
+          }
+          return out;
+        };
+        const gn = gnCollect([jc], []);
+        if (gn.length) {
+          item.groupNodes = gn;
+          if (!item.groups) {
+            item.groups = gn.map(g => {
+              const kids = (g && g.children) || [];
+              const title = kids.find(c => c && c.type === 'group-title');
+              const words = kids.filter(c => c && c.type === 'position-column').map(c => clean(gnText(c))).filter(Boolean);
+              return { title: clean(title && (title.text || title.content || '')) || '', words };
+            }).filter(g => g.title || g.words.length);
+          }
+        }
+      } catch (e) {}
+    }
+
     const selectSpans = [...root.querySelectorAll('.selecttext, span[name="selecttext"]')];
     if (selectSpans.length) {
-      item.selectAnswers = selectSpans.map(sp => {
+      const parsedSel = selectSpans.map(sp => {
         const t = (sp.textContent || '').replace(/\u00a0/g, ' ').trim();
         const parts = t.split('||').map(x => clean(x)).filter(Boolean);
-        return parts[0] || clean(t);
-      }).filter(Boolean);
+        return { first: parts[0] || clean(t), all: parts };
+      }).filter(x => x.first);
+      item.selectAnswers = parsedSel.map(x => x.first);
+      item.selectOptions = parsedSel.map(x => x.all);
     }
     if ((!item.selectAnswers || !item.selectAnswers.length) && q.json_content) {
       try {
         const jc = JSON.parse(decodeMaybe(q.json_content));
         const arr = [];
+        const arrAll = [];
         const walkSel = (n) => {
           if (!n || typeof n !== 'object') return;
           if (n.type === 'olm-input-text' && n.name === 'selecttext' && n.content) {
             const parts = String(n.content).split('||').map(x => clean(x)).filter(Boolean);
             if (parts[0]) arr.push(parts[0]);
+            if (parts.length) arrAll.push(parts);
           }
           for (const k of Object.keys(n)) { const v = n[k]; if (Array.isArray(v)) v.forEach(walkSel); else if (v && typeof v === 'object') walkSel(v); }
         };
         walkSel(jc);
         if (arr.length) item.selectAnswers = arr;
+        if (arrAll.length) item.selectOptions = arrAll;
+      } catch (e) {}
+    }
+
+    const fwNodes = [...root.querySelectorAll('.findwrong')];
+    if (fwNodes.length) {
+      item.findwrongAnswers = fwNodes.map(n => {
+        const ch = n.querySelector('.findwrong-choose');
+        const parts = clean((ch && ch.textContent) || '').split('||').map(x => clean(x)).filter(Boolean);
+        return parts[0] || '';
+      }).filter(Boolean);
+    }
+    if ((!item.findwrongAnswers || !item.findwrongAnswers.length) && q.json_content) {
+      try {
+        const jc = JSON.parse(decodeMaybe(q.json_content));
+        const fwArr = [];
+        const walkFw = (n) => {
+          if (!n || typeof n !== 'object') return;
+          if (n.type === 'olm-input-text' && n.name === 'findwrong-choose' && n.content) {
+            const parts = String(n.content).split('||').map(x => clean(x)).filter(Boolean);
+            if (parts[0]) fwArr.push(parts[0]);
+          }
+          for (const k of Object.keys(n)) { const v = n[k]; if (Array.isArray(v)) v.forEach(walkFw); else if (v && typeof v === 'object') walkFw(v); }
+        };
+        walkFw(jc);
+        if (fwArr.length) item.findwrongAnswers = fwArr;
       } catch (e) {}
     }
 
@@ -331,6 +401,14 @@
       if (item.fills.length) item.fill = item.fills[0];
     }
     return item;
+  });
+  // Map id -> item đã parse (không phải raw API). byId ở trên là raw question,
+  // raw question không có .fills/.fill nên không dùng được cho fallback điền từ.
+  const apiItemById = new Map();
+  apiItems.forEach((it) => {
+    for (const k of [it.id, it.asked_id]) {
+      if (k) apiItemById.set(String(k), it);
+    }
   });
 
   // ---------- DOM helpers ----------
@@ -499,27 +577,288 @@
     return best;
   };
 
+  const selectSetScore = (domSets, apiSets) => {
+    if (!domSets || !apiSets || !domSets.length || !apiSets.length) return 0;
+    const key = (a) => a.map(x => norm(x)).filter(Boolean).sort().join('|');
+    let hit = 0;
+    for (let i = 0; i < Math.min(domSets.length, apiSets.length); i++) {
+      if (key(domSets[i]) === key(apiSets[i])) hit++;
+    }
+    return hit / Math.max(domSets.length, apiSets.length);
+  };
+
   // ---------- actions ----------
   const dispatchDrag = async (src, dst, text) => {
+    const payload = text || clean(src.textContent) || clean((src.querySelector('span') || {}).textContent);
+    const isDropSlot = !!(dst && dst.matches && dst.matches('.dragtext, [data-drop], .drop-zone, .droppable, .dropzone, [ondrop]'))
+      && !(dst.classList && (dst.classList.contains('block') || dst.classList.contains('merge-ct')));
+    const dstHadText = clean(dst.textContent);
+    const placed = () => {
+      if (!isDropSlot) return false;
+      if (dst.contains(src)) return true;
+      const t = clean(dst.textContent);
+      if (!t) return false;
+      // if slot gained text (or different text) consider placed
+      return t !== dstHadText || !!t;
+    };
+
+    // For OLM word-bank dragtext (has ondragstart/ondrop + "click v?o ? ?i?n"), click-place is most reliable.
+    if (isDropSlot) {
+      try { realClick(src); } catch (e) {}
+      await sleep(180);
+      try { realClick(dst); } catch (e) {}
+      await sleep(250);
+      if (placed()) return true;
+      // try inner span
+      try { realClick(src.querySelector('span') || src); } catch (e) {}
+      await sleep(180);
+      try { realClick(dst); } catch (e) {}
+      await sleep(250);
+      if (placed()) return true;
+    }
+
+    // 1) Try native/global drag-drop handlers (OLM uses ondragstart/ondrop attributes)
     try {
       const dt = new DataTransfer();
-      const payload = text || clean(src.textContent) || clean((src.querySelector('span') || {}).textContent);
-      try { dt.setData('text/plain', payload); dt.setData('text', payload); } catch (e) {}
-      src.dispatchEvent(new DragEvent('dragstart', { dataTransfer: dt, bubbles: true, cancelable: true }));
-      dst.dispatchEvent(new DragEvent('dragenter', { dataTransfer: dt, bubbles: true, cancelable: true }));
-      dst.dispatchEvent(new DragEvent('dragover', { dataTransfer: dt, bubbles: true, cancelable: true }));
-      dst.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
-      src.dispatchEvent(new DragEvent('dragend', { dataTransfer: dt, bubbles: true, cancelable: true }));
+      try { dt.setData('text/plain', payload); dt.setData('text', payload); dt.setData('Text', payload); } catch (e) {}
+      const fire = (el, type) => {
+        try { el.dispatchEvent(new DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true, view: window })); } catch (e) {}
+      };
+      fire(src, 'dragstart');
+      fire(dst, 'dragenter');
+      fire(dst, 'dragover');
+      fire(dst, 'drop');
+      fire(src, 'dragend');
     } catch (e) {}
-    if (!dst.contains(src)) { try { dst.appendChild(src); } catch (e) {} }
+    await sleep(120);
+    if (placed()) return true;
+
+    // 1b) Pointer-drag simulation
+    try {
+      const r1 = src.getBoundingClientRect();
+      const r2 = dst.getBoundingClientRect();
+      const x1=r1.left+r1.width/2, y1=r1.top+r1.height/2;
+      const x2=r2.left+r2.width/2, y2=r2.top+r2.height/2;
+      const opts = (x,y)=>({bubbles:true,cancelable:true,composed:true,view:window,clientX:x,clientY:y,screenX:x,screenY:y,button:0,buttons:1,pointerId:1,pointerType:'mouse',isPrimary:true});
+      const startEl = src.querySelector('.merge-content, .merge-ct, span, div') || src;
+      startEl.dispatchEvent(new PointerEvent('pointerdown', opts(x1,y1)));
+      startEl.dispatchEvent(new MouseEvent('mousedown', opts(x1,y1)));
+      for (const t of [0.15,0.3,0.45,0.6,0.75,0.9,1]) {
+        const x=x1+(x2-x1)*t, y=y1+(y2-y1)*t;
+        const over = document.elementFromPoint(x,y) || dst;
+        over.dispatchEvent(new PointerEvent('pointermove', opts(x,y)));
+        over.dispatchEvent(new MouseEvent('mousemove', opts(x,y)));
+        await sleep(20);
+      }
+      const endEl = document.elementFromPoint(x2,y2) || dst;
+      endEl.dispatchEvent(new PointerEvent('pointerup', opts(x2,y2)));
+      endEl.dispatchEvent(new MouseEvent('mouseup', opts(x2,y2)));
+      endEl.dispatchEvent(new MouseEvent('click', opts(x2,y2)));
+    } catch(e) {}
+    await sleep(180);
+    if (placed()) return true;
+
+    // 2) Click-to-place fallback (generic)
+    if (!isDropSlot) {
+      try { realClick(src); } catch (e) {}
+      await sleep(180);
+      try { realClick(dst); } catch (e) {}
+      await sleep(220);
+      try { realClick(src.querySelector('.merge-content, .merge-ct, span') || src); } catch (e) {}
+      await sleep(180);
+      try { realClick(dst.querySelector('.merge-content, .merge-ct, span') || dst); } catch (e) {}
+      await sleep(220);
+    }
+
+    // 3) Last resort: only for real empty drop slots. Never mutate merge blocks/questions.
+    try {
+      if (isDropSlot && !dst.contains(src) && !clean(dst.textContent)) {
+        dst.textContent = payload;
+        dst.setAttribute('data-olm-filled', payload);
+      }
+    } catch (e) {}
     await sleep(80);
+    return !!(isDropSlot && (dst.contains(src) || clean(dst.textContent)));
+  };
+
+  // ---------- helpers cho dạng điền từ mới <type-fill-me> (shadow DOM) ----------
+  // Lấy cảm hứng từ olm-fill-auto.js: chọn host còn trống, ưu tiên jsonQuestion
+  // của host, fallback sang API đã parse, rồi kiểm tra input sau 200ms.
+  const deepQueryFrom = (root, sel) => {
+    const out = [];
+    const seen = new Set();
+    const walk = (r) => {
+      if (!r || seen.has(r)) return;
+      seen.add(r);
+      try { out.push(...r.querySelectorAll(sel)); } catch (e) {}
+      let children = [];
+      try { children = r.querySelectorAll('*'); } catch (e) { return; }
+      for (const el of children) if (el.shadowRoot) walk(el.shadowRoot);
+    };
+    walk(root);
+    return out;
+  };
+  const fillHostInputs = (host) => {
+    if (!host) return [];
+    const root = host.shadowRoot || host;
+    try {
+      return [...root.querySelectorAll('input, textarea, [contenteditable=true]')].filter(isVisible);
+    } catch (e) { return []; }
+  };
+  const fillInputValue = (inp) => {
+    if (!inp) return '';
+    try {
+      if ('value' in inp) return String(inp.value == null ? '' : inp.value);
+      return String(inp.textContent || '');
+    } catch (e) { return ''; }
+  };
+  const getHostJsonQuestion = (host) => {
+    let jq = null;
+    try { jq = host && host.jsonQuestion; } catch (e) {}
+    if (typeof jq === 'string') {
+      try { jq = JSON.parse(jq); } catch (e) { jq = null; }
+    }
+    return jq && typeof jq === 'object' ? jq : {};
+  };
+  const getFillHostId = (host) => {
+    const jq = getHostJsonQuestion(host);
+    let id = String(jq.id || jq.id_script || jq.question_id || jq._id || '');
+    if (!id && host && host.getAttribute) {
+      id = String(host.getAttribute('data-id') || host.getAttribute('data-question-id')
+        || host.getAttribute('data-id-quiz') || '');
+    }
+    return id;
+  };
+  const getFillValuesFromHost = (host) => {
+    try {
+      const jq = getHostJsonQuestion(host);
+      let j = jq.json;
+      if (typeof j === 'string') j = JSON.parse(j);
+      if (!j && jq.root) j = jq.root;
+      return walkFill(j && j.root ? j.root : j, []);
+    } catch (e) { return []; }
+  };
+  const fillValueForInput = (inp, i, vals) => {
+    const raw = inp && inp.getAttribute ? (inp.getAttribute('ind') ?? inp.getAttribute('data-ind')) : null;
+    // raw == null KHÔNG được đổi thành Number(null) === 0, nếu không mọi ô
+    // không có attribute ind sẽ bị điền cùng vals[0].
+    const n = (raw != null && String(raw).trim() !== '') ? Number(raw) : NaN;
+    if (Number.isFinite(n) && n >= 0 && vals[n] != null) return vals[n];
+    if (vals[i] != null) return vals[i];
+    return vals[0];
+  };
+  const setFillInputs = (inputs, vals) => {
+    inputs.forEach((inp, i) => {
+      const v = fillValueForInput(inp, i, vals);
+      if (v == null) return;
+      inp.style.outline = '3px solid #16a34a';
+      setNativeValue(inp, String(v));
+    });
+  };
+  const fillHostIsEmpty = (host) => {
+    const ins = fillHostInputs(host);
+    return ins.length > 0 && ins.some((inp) => !fillInputValue(inp).trim());
+  };
+  const pickEmptyFillHost = (scope) => {
+    let hosts = scope ? deepQueryFrom(scope, 'type-fill-me') : deepAll('type-fill-me');
+    hosts = hosts.filter(fillHostIsEmpty);
+    if (!scope) {
+      // Giống olm-fill-auto: bỏ qua host đã xử lý ở lượt trước và lấy host mới
+      // nhất còn trống. Như vậy không điền lặp lại một câu rồi kẹt vòng lặp.
+      hosts = hosts.filter((h) => !window.__olmFillLastId || getFillHostId(h) !== window.__olmFillLastId);
+    }
+    return hosts.length ? hosts[hosts.length - 1] : null;
+  };
+  const fillOneHost = async (host) => {
+    const inputs = fillHostInputs(host);
+    const id = getFillHostId(host);
+    let vals = getFillValuesFromHost(host);
+    let source = 'jsonQuestion';
+    let fit = null;
+    let fscore = 1;
+
+    if (!vals.length) {
+      fit = apiItemById.get(id) || null;
+      if (fit) {
+        vals = fit.fills && fit.fills.length ? fit.fills.slice()
+          : (fit.fill != null ? [String(fit.fill)] : []);
+        source = 'api-id';
+      }
+    }
+    if (!vals.length) {
+      try {
+        const sstem = stemNear(host, 'input, .exp, pre');
+        const fm = matchFill(sstem, new Set());
+        if (fm.j >= 0) {
+          fit = apiItems[fm.j];
+          fscore = fm.s;
+          vals = fit.fills && fit.fills.length ? fit.fills.slice()
+            : (fit.fill != null ? [String(fit.fill)] : []);
+          source = 'api-match';
+        }
+      } catch (e) {}
+    }
+    if (!vals.length) {
+      log('⚠️ TYPE-FILL-ME không có đáp án cho host:', id || '(không có id)');
+      return { ok: false, id, reason: 'no-answer', n: inputs.length };
+    }
+
+    setFillInputs(inputs, vals);
+    try { host.userAnswer = vals.slice(); host.userAnswerData = vals.slice(); } catch (e) {}
+    await sleep(200);
+
+    // Có host (Lit/reactive) reset input khi set userAnswer. Làm đúng fallback
+    // của olm-fill-auto: set userAnswer dạng object rồi điền lại các ô trống.
+    let retriedObject = false;
+    const emptyAfter = inputs.filter((inp) => !fillInputValue(inp).trim());
+    if (emptyAfter.length) {
+      const obj = {};
+      vals.forEach((v, k) => { obj[String(k)] = v; });
+      try { host.userAnswer = obj; host.userAnswerData = obj; } catch (e) {}
+      inputs.forEach((inp, i) => {
+        if (!fillInputValue(inp).trim()) {
+          const v = fillValueForInput(inp, i, vals);
+          if (v != null) setNativeValue(inp, String(v));
+        }
+      });
+      retriedObject = true;
+      await sleep(150);
+    }
+
+    const inputValues = inputs.map(fillInputValue);
+    log('TYPE-FILL-ME', id || '(không có id)', '→', vals.join(' | '),
+      '| nguồn=', source, '| inputs=', inputs.length,
+      '| value=', inputValues.join(' | '), retriedObject ? '| fallback=object' : '');
+    const hasWritten = inputValues.some((v) => String(v || '').trim());
+    if (!hasWritten) {
+      log('⚠️ Đã set giá trị nhưng input vẫn rỗng sau fallback. Không đánh dấu đã xử lý.');
+      return {
+        ok: false, id, reason: 'inputs-still-empty', n: inputs.length,
+        values: vals.slice(), inputValues, source, item: fit, score: fscore,
+        retriedObject,
+      };
+    }
+    if (id) window.__olmFillLastId = id;
+    return {
+      ok: true, id, values: vals.slice(), inputValues, source,
+      item: fit, score: fscore, n: inputs.length, retriedObject,
+    };
   };
 
   const answerCurrentOnce = async (scope) => {
     const scopeEl = scope || document;
     const all = (sel) => {
       if (!scope) return deepAll(sel);
-      try { return [...scopeEl.querySelectorAll(sel)]; } catch(e) { return []; }
+      try {
+        const out = [...scopeEl.querySelectorAll(sel)];
+        // also search shadow roots under scope
+        let kids = [];
+        try { kids = [...scopeEl.querySelectorAll('*')]; } catch(e) {}
+        for (const el of kids) if (el.shadowRoot) { try { out.push(...deepQueryFrom(el.shadowRoot, sel)); } catch(e) {} }
+        // if scope itself is a shadow host/root-like
+        if (scopeEl.shadowRoot) { try { out.push(...deepQueryFrom(scopeEl.shadowRoot, sel)); } catch(e) {} }
+        return out;
+      } catch(e) { return []; }
     };
     const tfRowsAll = all('tr.tf-row').filter(isVisible);
     if (tfRowsAll.length) {
@@ -569,6 +908,241 @@
       }
     }
 
+    // OLM Lit group-list: <type-group-list> shadow DOM, answer = host.userAnswer {groupKey:[itemId,...]}
+    const groupHostSelector = 'type-group-list, type-group-list-game, type-group-list-mobile, type-group-list-mobile-game';
+    const collectTypedNodes = (nodes, type, out) => {
+      out = out || [];
+      if (!Array.isArray(nodes)) return out;
+      for (const n of nodes) {
+        if (!n || typeof n !== 'object') continue;
+        if (n.type === type) out.push(n);
+        if (n.children) collectTypedNodes(n.children, type, out);
+      }
+      return out;
+    };
+    const getGroupSourceArray = (host) => {
+      let jq = null;
+      try { jq = host && (host.jsonQuestion || host.jsonQuestion_json); } catch(e) {}
+      if (typeof jq === 'string') { try { jq = JSON.parse(jq); } catch(e) { jq = null; } }
+      let src = null;
+      try {
+        if (Array.isArray(host.json_question_init) && host.json_question_init[0]) src = host.json_question_init[0];
+        else if (Array.isArray(jq)) src = jq;
+        else if (jq && Array.isArray(jq.json)) src = jq.json;
+        else if (jq && jq.json && typeof jq.json === 'object') src = jq.json.root ? (jq.json.root.children || jq.json.root) : jq.json;
+        else if (jq && jq.root) src = jq.root.children || jq.root;
+        else if (jq && Array.isArray(jq.children)) src = jq.children;
+        if (!Array.isArray(src) && jq && typeof jq.json === 'string') {
+          const pj = JSON.parse(jq.json);
+          src = pj.root ? (pj.root.children || pj.root) : pj;
+        }
+      } catch(e) {}
+      if (!src) {
+        const cand = apiItems.find(it => it.groupNodes && it.groupNodes.length &&
+          (!host || !host.jsonQuestion || !host.jsonQuestion.id || String(host.jsonQuestion.id) === String(it.id)));
+        if (cand) src = cand.groupNodes;
+        if (!src) { const any = apiItems.find(it => it.groupNodes && it.groupNodes.length); if (any) src = any.groupNodes; }
+      }
+      return Array.isArray(src) ? src : null;
+    };
+    const groupNodeKey = (g, i) => {
+      const kids = (g && g.children) || [];
+      const title = kids.find(c => c && c.type === 'group-title');
+      const t = clean(title && (title.text || title.content || ''));
+      if (t) return t;
+      const col = kids.find(c => c && c.type === 'position-column');
+      const pid = col && (col.pairID != null ? col.pairID : (col.pairId != null ? col.pairId : col.id));
+      if (pid != null && String(pid).trim() !== '') return '__olm_group_pair__' + String(pid).trim();
+      return '__olm_group_index__' + i;
+    };
+    const keyEq = (a, b) => {
+      if (a == null || b == null) return false;
+      const x = String(a), y = String(b);
+      if (x === y) return true;
+      const nx = norm(x), ny = norm(y);
+      return (!!nx && nx === ny) || (!!nx && !!ny && (ny.includes(nx) || nx.includes(ny)));
+    };
+    const solveLitGroupHost = async (host) => {
+      const root = host && host.shadowRoot;
+      if (!root) return { ok:false, reason:'no-shadow' };
+      const bins = [...root.querySelectorAll('.item-in[data-group], .list-select-item[data-group], .ui-droppable[data-group]')].filter(isVisible);
+      const items = [...root.querySelectorAll('.drag-item[data-id], .a-item[data-id]')].filter(isVisible);
+      if (!bins.length || !items.length) return { ok:false, reason:'no-dom', bins:bins.length, items:items.length };
+      const src = getGroupSourceArray(host);
+      if (!src) return { ok:false, reason:'no-json', bins:bins.length, items:items.length };
+      const groups = collectTypedNodes(src, 'olm-list-item');
+      const groups2 = groups.length ? groups : collectTypedNodes(src, 'group-list-item');
+      if (!groups2.length) return { ok:false, reason:'no-groups', bins:bins.length, items:items.length };
+      const flat = [];
+      const pidToGroup = new Map();
+      const nodeText = (n) => {
+        if (!n || typeof n !== 'object') return '';
+        if (typeof n.text === 'string') return n.text;
+        let out = '';
+        if (Array.isArray(n.children)) for (const c of n.children) out += nodeText(c);
+        return out;
+      };
+      let gi = 0;
+      for (const g of groups2) {
+        const gk = groupNodeKey(g, gi++);
+        let cols = (g.children || []).filter(c => c && c.type === 'position-column');
+        if (!cols.length) cols = (g.children || []).filter(c => c && c.type !== 'group-title' && c.type !== 'extended-text' && (c.type || c.text || c.content));
+        for (const col of cols) {
+          const pidRaw = col.pairID != null ? col.pairID : (col.pairId != null ? col.pairId : col.id);
+          const pid = pidRaw == null ? '' : String(pidRaw).trim();
+          flat.push({ gk, pid, word: clean(nodeText(col)) });
+          if (pid) pidToGroup.set(pid, gk);
+        }
+      }
+      if (!flat.length) return { ok:false, reason:'no-cols', groups:groups2.length };
+      const ua = {};
+      const binKeys = [];
+      for (const b of bins) {
+        const k = b.getAttribute('data-group');
+        if (k && !binKeys.some(x => keyEq(x, k))) binKeys.push(k);
+      }
+      for (let k = 0; k < groups2.length; k++) {
+        const gk = groupNodeKey(groups2[k], k);
+        if (!binKeys.some(x => keyEq(x, gk))) binKeys.push(gk);
+      }
+      binKeys.forEach(k => { ua[k] = []; });
+      const actions = [];
+      for (const item of items) {
+        const id = String(item.getAttribute('data-id') ?? '');
+        const idx = Number(id);
+        let rec = flat[idx];
+        if (!rec) {
+          const txt = clean((item.querySelector('.item-text') || item).textContent);
+          rec = txt ? flat.find(f => f.word && norm(f.word) === norm(txt)) : null;
+        }
+        let gk = rec && rec.gk;
+        if (rec && rec.pid && pidToGroup.has(rec.pid)) gk = pidToGroup.get(rec.pid);
+        if (!gk) continue;
+        const bk = binKeys.find(k => keyEq(k, gk));
+        if (!bk) continue;
+        ua[bk].push(id);
+        item.style.outline = '2px solid #16a34a';
+        actions.push({ text: clean(item.textContent).slice(0,40), id, group: String(bk).slice(0,60) });
+      }
+      if (!actions.length) return { ok:false, reason:'no-map', flat:flat.length, items:items.length };
+      const findItemEl = (id) => [...root.querySelectorAll('.drag-item[data-id], .a-item[data-id]')]
+        .find(x => String(x.getAttribute('data-id')) === String(id));
+      const binByKey = (k) => bins.find(b => keyEq(b.getAttribute('data-group'), k));
+      const uaCount = () => Object.values(host.userAnswer || {}).reduce((n,a)=>n + (Array.isArray(a) ? a.length : 0), 0);
+      let method = 'real-click';
+      // 1) OLM thật: click nhóm (selectGroup) -> click item (moveItemToGroup).
+      for (const bk of binKeys) {
+        const bin = binByKey(bk);
+        if (!bin || !(ua[bk] || []).length) continue;
+        try { bin.scrollIntoView({ block: 'center' }); } catch(e) {}
+        for (const id of ua[bk]) {
+          let el = findItemEl(id);
+          if (!el) continue;
+          const parentBin = el.closest('.ui-droppable, .list-select-item');
+          const parentKey = parentBin && parentBin.getAttribute('data-group');
+          if (parentKey && keyEq(parentKey, bk)) continue;
+          if (parentKey) {
+            try { realClick(el); await sleep(360); } catch(e) {}
+            el = findItemEl(id);
+            if (!el) continue;
+          }
+          try { realClick(bin); await sleep(60); } catch(e) {}
+          try { realClick(el); await sleep(380); } catch(e) {}
+        }
+      }
+      let placedCount = uaCount();
+      // 2) Gọi trực tiếp handler OLM nếu click thường chưa cập nhật state.
+      if (placedCount < actions.length) {
+        method = 'olm-handler';
+        for (const bk of binKeys) {
+          const bin = binByKey(bk);
+          if (!bin || !(ua[bk] || []).length) continue;
+          try { if (typeof host.selectGroup === 'function') host.selectGroup({ currentTarget: bin }); } catch(e) {}
+          for (const id of ua[bk]) {
+            const el = findItemEl(id);
+            if (!el) continue;
+            try { if (typeof host.moveItemToGroup === 'function') host.moveItemToGroup({ currentTarget: el }); } catch(e) {}
+            await sleep(40);
+          }
+        }
+        await sleep(200);
+        placedCount = uaCount();
+      }
+      // 3) Fallback cuối: ghi state + renderAnswer (không tự nộp bài).
+      if (placedCount < actions.length) {
+        method = 'state-fallback';
+        host.userAnswer = ua;
+        host.userAnswerData = ua;
+        await sleep(120);
+        try { if (typeof host.renderAnswer === 'function') host.renderAnswer(); } catch(e) {}
+        await sleep(120);
+        placedCount = uaCount();
+      }
+      log('group-lit', 'items=' + actions.length + ' saved=' + placedCount + ' via=' + method, actions);
+      return { ok: placedCount > 0, kind:'group-lit', score:1, item:null, actions, userAnswer:host.userAnswer || ua, method };
+    };
+    const litGroupHosts = all(groupHostSelector).filter(h => h.shadowRoot && h.shadowRoot.querySelector('.drag-item[data-id], .a-item[data-id]'));
+    for (const gh of litGroupHosts) {
+      const gr = await solveLitGroupHost(gh);
+      if (gr && gr.ok) return gr;
+      if (gr) log('group-lit skip', gr.reason || '', { bins: gr.bins, items: gr.items, groups: gr.groups });
+    }
+
+    // Group/sort-into-bins drag (e.g. Put the words into groups): .group-item li[data-id] -> .drop-into[data-id]
+    const groupTargets = all('.drop-into[data-id]').filter(isVisible);
+    const groupItems = all('.group-item li[data-id], .group-item .drag-select[data-id], .a-item.drag-select[data-id], .group-item li[data-stt]').filter(isVisible);
+    if (groupTargets.length && groupItems.length) {
+      const byId = new Map();
+      groupTargets.forEach(t => { const id = String(t.getAttribute('data-id') ?? ''); if (!byId.has(id)) byId.set(id, t); });
+      const actions = [];
+      for (const item of groupItems) {
+        const id = String(item.getAttribute('data-id') ?? '');
+        const target = byId.get(id);
+        if (!target) continue;
+        const dst = target.querySelector('ul.item-in, .item-in, ul') || target;
+        if (dst.contains(item)) { actions.push({ text: clean(item.textContent), id, already:true }); continue; }
+        try { item.scrollIntoView({ block: 'center' }); } catch(e) {}
+        item.style.outline = '2px solid #16a34a';
+        target.style.outline = '2px solid #16a34a';
+        let placed = false;
+        // click-place
+        try { realClick(item); } catch(e) {}
+        await sleep(150);
+        try { realClick(dst); } catch(e) {}
+        await sleep(220);
+        if (dst.contains(item)) placed = true;
+        // drag events
+        if (!placed) {
+          await dispatchDrag(item, dst, clean(item.textContent));
+          await sleep(150);
+          if (dst.contains(item)) placed = true;
+        }
+        // pointer drag
+        if (!placed) {
+          try {
+            const r1=item.getBoundingClientRect(), r2=dst.getBoundingClientRect();
+            const x1=r1.left+r1.width/2, y1=r1.top+r1.height/2, x2=r2.left+r2.width/2, y2=r2.top+r2.height/2;
+            const opts=(x,y)=>({bubbles:true,cancelable:true,composed:true,view:window,clientX:x,clientY:y,screenX:x,screenY:y,button:0,buttons:1,pointerId:1,pointerType:'mouse',isPrimary:true});
+            item.dispatchEvent(new PointerEvent('pointerdown', opts(x1,y1))); item.dispatchEvent(new MouseEvent('mousedown', opts(x1,y1)));
+            for (const t of [0.2,0.4,0.6,0.8,1]) { const x=x1+(x2-x1)*t,y=y1+(y2-y1)*t; const over=document.elementFromPoint(x,y)||dst; over.dispatchEvent(new PointerEvent('pointermove',opts(x,y))); over.dispatchEvent(new MouseEvent('mousemove',opts(x,y))); await sleep(20); }
+            (document.elementFromPoint(x2,y2)||dst).dispatchEvent(new PointerEvent('pointerup',opts(x2,y2)));
+            (document.elementFromPoint(x2,y2)||dst).dispatchEvent(new MouseEvent('mouseup',opts(x2,y2)));
+          } catch(e) {}
+          await sleep(180);
+          if (dst.contains(item)) placed = true;
+        }
+        // DOM fallback (move element into target bin)
+        if (!placed) {
+          try { dst.appendChild(item); placed = dst.contains(item); } catch(e) {}
+        }
+        actions.push({ text: clean(item.textContent).slice(0,40), id, target: clean(target.querySelector('h2,h3,.title,.group-title')?.textContent||'').slice(0,40), placed });
+        await sleep(80);
+      }
+      const placedCount = actions.filter(a=>a.placed||a.already).length;
+      log('group-drag actions', placedCount + '/' + actions.length, actions);
+      if (actions.length) return { ok: placedCount > 0, kind: 'group-drag', score: 1, item: null, actions, placedCount };
+    }
+
     const slots = all('.dragtext').filter(isVisible);
     const words = all('.item-drag .drag-select').filter(isVisible);
     if (slots.length && words.length) {
@@ -582,24 +1156,256 @@
         for (let k = 0; k < slots.length && k < answers.length; k++) {
           const want = answers[k];
           let bi = -1, bs = 0;
-          wordInfos.forEach((w, i) => { if (used.has(i)) return; const s = dice(w.text, want); if (s > bs) { bs = s; bi = i; } });
-          if (bi < 0) {
-            wordInfos.forEach((w, i) => { if (used.has(i) || bi>=0) return; if (norm(w.text).includes(norm(want)) || norm(want).includes(norm(w.text))) bi = i; });
+          // exact normalized match first (important for short words like so/nor/for/and/yet)
+          const wantN = norm(want);
+          wordInfos.forEach((w, i) => {
+            if (used.has(i)) return;
+            const wn = norm(w.text);
+            let s = 0;
+            if (wn === wantN) s = 1;
+            else if (wn && wantN && (wn.includes(wantN) || wantN.includes(wn))) s = 0.92;
+            else s = numSim(w.text, want);
+            if (s > bs) { bs = s; bi = i; }
+          });
+          if (bi < 0 || bs < 0.45) {
+            // fallback: try case-insensitive trimmed equality
+            const idx = wordInfos.findIndex((w,i)=> !used.has(i) && clean(w.text).toLowerCase() === clean(want).toLowerCase());
+            if (idx >= 0) { bi = idx; bs = 1; }
           }
           if (bi >= 0) {
             used.add(bi);
             const w = wordInfos[bi];
-            await dispatchDrag(w.el, slots[k], w.text);
-            if (!clean(slots[k].textContent)) {
-              realClick(w.el); await sleep(180);
+            w.el.style.outline = '2px solid #16a34a';
+            slots[k].style.outline = '2px solid #16a34a';
+            const ok = await dispatchDrag(w.el, slots[k], w.text);
+            // If slot still empty, try clicking word then slot once more with longer wait
+            if (!ok && !clean(slots[k].textContent)) {
+              try { realClick(w.el); } catch(e) {}
+              await sleep(250);
+              try { realClick(slots[k]); } catch(e) {}
+              await sleep(250);
             }
-            if (!clean(slots[k].textContent)) {
-              realClick(w.el.querySelector('span') || w.el); await sleep(180);
-            }
+            log('drag slot', k, 'want=', want, 'picked=', w.text, 'slotNow=', clean(slots[k].textContent).slice(0,30));
           }
         }
-        return { ok:true, kind:'drag', score:m.s, item:it, got: slots.map(s=>clean(s.textContent).slice(0,20)) };
+        const got = slots.map(s=>clean(s.textContent).slice(0,40));
+        const filledCount = got.filter(Boolean).length;
+        log('drag result', filledCount + '/' + slots.length, got);
+        if (filledCount > 0) return { ok:true, kind:'drag', score:m.s, item:it, got, filledCount };
+        return { ok:false, reason:'drag-no-fill', score:m.s, item:it, got };
       }
+    }
+
+    // OLM "merge-board" matching (l?p gh?p): .merge-board .block.left/.block.right
+    // Right piece identity is in .merge-ct[data-id] (or block data-id). Left may have no id (UUID case).
+    const mergeLeftsAll = [...new Set(all('.merge-board .block.left, .merge-two-columns .block.left, .merge-row .block.left').filter(isVisible))];
+    const mergeRightsAll = [...new Set(all('.merge-board .block.right, .merge-two-columns .block.right, .merge-row .block.right').filter(isVisible))];
+    const mergeGroups = (() => {
+      const map = new Map();
+      const add = (el, side) => {
+        const row = el.closest('.merge-row');
+        const c = el.closest('.merge-two-columns, .merge-board') || row?.parentElement || el.parentElement;
+        if (!map.has(c)) map.set(c, { lefts: [], rights: [], rows: new Set() });
+        const g = map.get(c);
+        const list = g[side];
+        if (!list.includes(el)) list.push(el);
+        if (row) g.rows.add(row);
+      };
+      mergeLeftsAll.forEach(el => add(el, 'lefts'));
+      mergeRightsAll.forEach(el => add(el, 'rights'));
+      return [...map.values()]
+        .map(g => ({ lefts: g.lefts, rights: g.rights, rows: [...g.rows] }))
+        .filter(g => g.lefts.length && g.rights.length);
+    })();
+    for (const mg of mergeGroups) {
+      let mergeLefts = mg.lefts;
+      let mergeRights = mg.rights;
+      if (!(mergeLefts.length && mergeRights.length)) continue;
+      // Dedupe duplicate rendered blocks (same text sequence repeated / same rows rendered twice)
+      if (mergeLefts.length > 1 && mergeLefts.length === mergeRights.length) {
+        const half = Math.floor(mergeLefts.length / 2);
+        const seq = (arr) => arr.map(el => clean(el.textContent)).join('||');
+        const l1 = seq(mergeLefts.slice(0, half)), l2 = seq(mergeLefts.slice(half));
+        const r1 = seq(mergeRights.slice(0, half)), r2 = seq(mergeRights.slice(half));
+        if (half > 0 && l1 === l2 && r1 === r2) {
+          mergeLefts = mergeLefts.slice(0, half);
+          mergeRights = mergeRights.slice(0, half);
+        } else {
+          // fallback: dedupe by row element identity or repeated left+right pair text
+          const seenRowEl = new Set();
+          const seenPair = new Set();
+          const nl = []; const nr = [];
+          for (let i = 0; i < mergeLefts.length; i++) {
+            const row = mergeLefts[i].closest('.merge-row') || mergeLefts[i].parentElement;
+            const pair = clean(mergeLefts[i].textContent) + '=>' + clean((mergeRights[i]||{}).textContent);
+            if (row && seenRowEl.has(row)) continue;
+            if (seenPair.has(pair) && nl.length >= half && half > 0) continue;
+            if (row) seenRowEl.add(row);
+            seenPair.add(pair);
+            nl.push(mergeLefts[i]); nr.push(mergeRights[i]);
+          }
+          if (nl.length && nl.length < mergeLefts.length) { mergeLefts = nl; mergeRights = nr; }
+        }
+      }
+      const getMergeId = (el, side) => {
+        if (!el) return '';
+        if (side === 'right') {
+          const inner = el.querySelector('.merge-ct[data-id]');
+          const v = inner ? inner.getAttribute('data-id') : null;
+          if (v != null && v !== '') return String(v);
+        }
+        const v = el.getAttribute('data-id');
+        return v != null ? String(v) : '';
+      };
+      const leftIds = mergeLefts.map(l => getMergeId(l, 'left'));
+      const rightById = new Map();
+      mergeRights.forEach(r => {
+        const id = getMergeId(r, 'right');
+        if (!id) return;
+        if (!rightById.has(id)) rightById.set(id, []);
+        rightById.get(id).push(r);
+      });
+      const idPairable = leftIds.length && leftIds.every(id => id && (rightById.get(id) || []).length > 0);
+      const rowOf = (el) => el ? (el.closest('.merge-row') || el.parentElement) : null;
+      const sameRow = (a,b) => { const ra=rowOf(a), rb=rowOf(b); return !!(ra && rb && ra === rb); };
+      const isMatchedNow = (right, left) => {
+        if (!right || !left) return false;
+        if (sameRow(right, left)) return true;
+        const cls = (right.className && right.className.toString ? right.className.toString() : '').toLowerCase();
+        if (cls.includes('matched') || cls.includes('correct')) return true;
+        return false;
+      };
+      const tryPlaceMerge = async (right, left) => {
+        const row = rowOf(left);
+        const targets = [left, left?.querySelector?.('.merge-ct'), left?.querySelector?.('.merge-content'), row].filter(Boolean);
+        // 1) pointer/drag right -> left/slot (preferred: real interaction so app state updates)
+        for (const dst of targets) {
+          await dispatchDrag(right, dst, clean(right.textContent));
+          await sleep(180);
+          if (isMatchedNow(right, left)) return { placed:true, via:'drag' };
+        }
+        // 2) click-pair (some OLM merge UIs use click source then click target)
+        try { realClick(right); } catch(e) {}
+        await sleep(180);
+        try { realClick(left); } catch(e) {}
+        await sleep(300);
+        if (isMatchedNow(right, left)) return { placed:true, via:'click-pair' };
+        // 3) click left then right
+        try { realClick(left); } catch(e) {}
+        await sleep(180);
+        try { realClick(right); } catch(e) {}
+        await sleep(300);
+        if (isMatchedNow(right, left)) return { placed:true, via:'click-pair-rev' };
+        // 4) jQuery UI draggable/droppable fallback (OLM old merge uses ui-draggable/ui-droppable)
+        try {
+          if (window.jQuery && window.jQuery.fn && window.jQuery.fn.draggable) {
+            const $r = window.jQuery(right);
+            const $l = window.jQuery(left);
+            if ($r.data('ui-draggable') || $r.hasClass('ui-draggable')) {
+              // simulate drop by triggering events jQuery UI listens to
+              $r.trigger('mousedown');
+              $l.trigger('mouseover');
+              $l.trigger('mouseenter');
+              $l.trigger('mouseup');
+            }
+          }
+        } catch(e) {}
+        await sleep(250);
+        if (isMatchedNow(right, left)) return { placed:true, via:'jquery-ui' };
+        // 5) last resort DOM swap (visual only; may not update app state)
+        try {
+          const currentRight = row ? [...row.querySelectorAll('.block.right')].find(isVisible) : null;
+          if (row && currentRight && currentRight !== right) {
+            const otherRow = rowOf(right);
+            if (otherRow && otherRow !== row) {
+              const placeholder = document.createElement('div');
+              row.insertBefore(placeholder, currentRight);
+              otherRow.insertBefore(currentRight, right);
+              row.insertBefore(right, placeholder);
+              placeholder.remove();
+            } else {
+              row.appendChild(right);
+            }
+            await sleep(120);
+          }
+          if (isMatchedNow(right, left)) return { placed:true, via:'dom-swap' };
+        } catch(e) {}
+        return { placed:isMatchedNow(right,left), via:'none' };
+      };
+
+      const actions = [];
+      if (idPairable) {
+        // Match by id when both sides expose it.
+        const rows = mergeLefts.map(l => rowOf(l)).filter(Boolean);
+        for (let i = 0; i < mergeLefts.length; i++) {
+          const left = mergeLefts[i];
+          const wantId = leftIds[i];
+          const right = (rightById.get(wantId) || []).find(x => !x.__usedMerge);
+          if (!right) continue;
+          const row = rows[i] || rowOf(left);
+          const currentRight = row ? [...row.querySelectorAll('.block.right')].find(isVisible) : null;
+          try { left.scrollIntoView({ block: 'center' }); } catch(e) {}
+          left.style.outline = '3px solid #16a34a';
+          right.style.outline = '3px solid #16a34a';
+          if (currentRight === right || (currentRight && getMergeId(currentRight,'right') === wantId) || sameRow(right,left)) {
+            right.__usedMerge = true;
+            actions.push({ leftId: wantId, rightId: wantId, left: clean(left.textContent).slice(0,50), right: clean(right.textContent).slice(0,50), already:true });
+            continue;
+          }
+          const placed = await tryPlaceMerge(right, left);
+          right.__usedMerge = true;
+          actions.push({ leftId: wantId, rightId: getMergeId(right,'right'), left: clean(left.textContent).slice(0,50), right: clean(right.textContent).slice(0,50), placed: placed.placed, via: placed.via });
+          await sleep(120);
+        }
+        if (actions.length) return { ok: actions.some(a=>a.placed||a.already), kind: 'merge-id', score: 1, item: null, actions };
+      }
+
+      // Fallback: match by API pair texts
+      const leftTexts = mergeLefts.map(el => clean(el.textContent));
+      const rightTexts = mergeRights.map(el => clean(el.textContent));
+      const stem = stemNear(mergeLefts[0], '.merge-board, .merge-row, .merge-two-columns, .block, .exp, pre, button');
+      let m = matchPairsQ(leftTexts, rightTexts, stem);
+      // Extra fallback: pick any matchPairs item with same count and best left overlap
+      if (m.j < 0 || m.s < 0.35) {
+        let best2 = { s: m.s || 0, j: m.j };
+        apiItems.forEach((it, j) => {
+          if (!it.matchPairs || !it.matchPairs.length) return;
+          const sL = optSetScoreSim(leftTexts, it.matchPairs.map(p=>p.left));
+          const sR = optSetScoreSim(rightTexts, it.matchPairs.map(p=>p.right));
+          let sc = (sL + sR) / 2;
+          if (it.matchPairs.length === mergeLefts.length) sc += 0.1;
+          if (sc > best2.s) best2 = { s: sc, j };
+        });
+        if (best2.j >= 0) m = best2;
+      }
+      log('merge-board match', { mJ: m.j, mS: +((m.s||0).toFixed? (m.s||0).toFixed(3):m.s), lefts:leftTexts.length, rights:rightTexts.length });
+      if (m.j >= 0) {
+        const it = apiItems[m.j];
+        const pairs = it.matchPairs || [];
+        const usedR = new Set();
+        const usedL = new Set();
+        for (const pair of pairs) {
+          let li = -1, ls = 0;
+          mergeLefts.forEach((el, i) => { if (usedL.has(i)) return; const sc = numSim(clean(el.textContent), pair.left); if (sc > ls) { ls = sc; li = i; } });
+          let ri = -1, rs = 0;
+          mergeRights.forEach((el, i) => { if (usedR.has(i)) return; const sc = numSim(clean(el.textContent), pair.right); if (sc > rs) { rs = sc; ri = i; } });
+          if (li >= 0 && ri >= 0 && ls >= 0.35 && rs >= 0.35) {
+            usedL.add(li); usedR.add(ri);
+            const left = mergeLefts[li];
+            const right = mergeRights[ri];
+            left.style.outline = '3px solid #16a34a'; right.style.outline = '3px solid #16a34a';
+            try { left.scrollIntoView({ block: 'center' }); } catch(e) {}
+            const placed = await tryPlaceMerge(right, left);
+            actions.push({ l: pair.left.slice(0,40), r: pair.right.slice(0,40), ls:+ls.toFixed(2), rs:+rs.toFixed(2), placed: placed.placed, via: placed.via });
+            await sleep(150);
+          }
+        }
+        log('merge-text actions', actions);
+        if (actions.length) return { ok: actions.some(a=>a.placed), kind: 'merge-text', score: m.s, item: it, actions };
+      }
+      const leftTextsDbg = mergeLefts.map(el => clean(el.textContent).slice(0,50));
+      const rightTextsDbg = mergeRights.map(el => clean(el.textContent).slice(0,50));
+      log('merge-board: found but no action', { lefts: mergeLefts.length, rights: mergeRights.length, idPairable, leftIds, rightIds: mergeRights.map(r=>getMergeId(r,'right')), leftTexts: leftTextsDbg, rightTexts: rightTextsDbg });
     }
 
     const leftBoxes = all('.boxlink.left').filter(isVisible);
@@ -676,31 +1482,44 @@
         const ib = parseInt(b.getAttribute('ind') ?? -1, 10);
         return ia - ib;
       });
-      let sit = null, sscore = 0;
-      const scands = apiItems.map((x, j) => ({ x, j })).filter(o => o.x.selectAnswers && o.x.selectAnswers.length);
-      if (scands.length === 1) { sit = scands[0].x; sscore = 1; }
-      else {
-        let host = null, node = shadowSelects[0];
-        while (node) {
-          const h = node.parentNode && node.parentNode.host;
-          if (h) { host = h; break; }
-          node = node.parentElement || (node.parentNode && node.parentNode.host) || null;
+      const shadowHostOf = (node) => {
+        let h = null, n = node;
+        while (n) {
+          if (n.parentNode && n.parentNode.host) { h = n.parentNode.host; break; }
+          n = n.parentElement || (n.parentNode && n.parentNode.host) || null;
         }
-        const sstem = host ? stemNear(host, '.select-option, .exp, pre') : '';
-        const sm = matchSelect(sstem, shadowSelects.length);
-        if (sm.j >= 0) { sit = apiItems[sm.j]; sscore = sm.s; }
+        return h;
+      };
+      const shadowHost = shadowHostOf(shadowSelects[0]);
+      const optVals = (sel) => [...sel.options].filter(o => o.getAttribute('value') !== '-1').map(o => clean(o.textContent));
+      const flatKey = (sets) => sets.map(a => a.map(x => norm(x)).filter(Boolean).sort().join(',')).sort().join('|');
+      const domFlat = flatKey(shadowSelects.map(optVals));
+      let sit = null, sscore = 0, matchSrc = '';
+      for (let j = 0; j < apiItems.length; j++) {
+        const x = apiItems[j];
+        if (!x.selectOptions || !x.selectOptions.length) continue;
+        if (flatKey(x.selectOptions) === domFlat) { sit = x; sscore = 1; matchSrc = 'option-set'; break; }
+      }
+      if (!sit) {
+        const scands = apiItems.map((x, j) => ({ x, j })).filter(o => o.x.selectAnswers && o.x.selectAnswers.length);
+        if (scands.length === 1) { sit = scands[0].x; sscore = 1; matchSrc = 'only'; }
+        else {
+          const sstem = shadowHost ? stemNear(shadowHost, '.select-option, .exp, pre') : '';
+          const sm = matchSelect(sstem, shadowSelects.length);
+          if (sm.j >= 0) { sit = apiItems[sm.j]; sscore = sm.s; matchSrc = 'stem'; }
+        }
       }
       if (sit) {
         const answers = sit.selectAnswers || [];
         const results = [];
-        for (let i = 0; i < shadowSelects.length && i < answers.length; i++) {
+        for (let i = 0; i < shadowSelects.length; i++) {
           const sel = shadowSelects[i];
-          const want = answers[i];
-          const opts = [...sel.options].filter(o => o.getAttribute('value') !== '-1');
-          // Quy luật OLM: option đúng luôn có value="0"; đối chiếu với text API để log.
-          const right = opts.find(o => o.getAttribute('value') === '0')
-            || opts.find(o => numSim(clean(o.textContent), want) > 0.6);
-          if (!right) { results.push({ want: want.slice(0, 40), picked: null }); continue; }
+          const ind = sel.getAttribute('ind');
+          const want = answers[i] || '';
+          // OLM lưu userAnswer[ind] = value option; option value="0" là đáp án đúng.
+          const right = [...sel.options].find(o => o.getAttribute('value') === '0')
+            || [...sel.options].find(o => numSim(clean(o.textContent), want) > 0.6);
+          if (!right) { results.push({ ind, want: want.slice(0, 40), picked: null }); continue; }
           try {
             sel.focus();
             sel.value = right.getAttribute('value');
@@ -709,42 +1528,155 @@
             sel.blur();
           } catch (e) {
             try { right.selected = true; sel.dispatchEvent(new Event('change', { bubbles: true, composed: true })); }
-            catch (e2) { results.push({ want: want.slice(0, 40), picked: null }); continue; }
+            catch (e2) { results.push({ ind, want: want.slice(0, 40), picked: null }); continue; }
           }
           await sleep(120);
+          let saved = shadowHost && shadowHost.userAnswer ? shadowHost.userAnswer[ind] : null;
+          if (String(saved) !== '0' && shadowHost) {
+            try {
+              shadowHost.userAnswer = Object.assign({}, shadowHost.userAnswer, { [ind]: '0' });
+              sel.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+            } catch (e) {}
+            await sleep(120);
+            saved = shadowHost.userAnswer ? shadowHost.userAnswer[ind] : null;
+          }
           const ac = sel.options[sel.selectedIndex];
-          results.push({ want: want.slice(0, 40), picked: clean(ac ? ac.textContent : '').slice(0, 40) });
+          results.push({ ind, want: want.slice(0, 40), picked: clean(ac ? ac.textContent : '').slice(0, 40), saved: String(saved) });
         }
+        log('select-shadow', matchSrc, 'score=', (+sscore).toFixed(2), 'sig=', signature().slice(0,60), results);
         if (results.some(r => r.picked)) return { ok: true, kind: 'select-shadow', score: sscore, item: sit, results };
+      }
+    }
+
+    // OLM "advance choose" / click-to-fill-blank: .question-advance-choose ul.new_click > li.new_item[data-value]
+    const newClickUls = all('ul.new_click').filter(isVisible);
+    if (newClickUls.length) {
+      const groups = newClickUls.map(ul => {
+        const lis = [...ul.querySelectorAll('li.new_item, li[data-value]')].filter(isVisible);
+        return { ul, ind: ul.getAttribute('ind'), lis, texts: lis.map(li => clean(li.getAttribute('data-value') || li.textContent)) };
+      }).filter(g => g.lis.length >= 2);
+      if (groups.length) {
+        const container = groups[0].ul.closest('.question-advance-choose, .question-content, .itemx, .card-body, #question') || groups[0].ul.parentElement;
+        const stem = stemNear(groups[0].ul, 'ul.new_click, .box-select-answer, .exp, pre, button');
+        // Collect candidate answer arrays from API items (selectAnswers / dragAnswers / fills / fill)
+        const candItems = apiItems.map((it, j) => {
+          const arr = (it.selectAnswers && it.selectAnswers.length) ? it.selectAnswers
+            : (it.dragAnswers && it.dragAnswers.length) ? it.dragAnswers
+            : (it.fills && it.fills.length) ? it.fills
+            : (it.fill != null ? [String(it.fill)] : null);
+          return { it, j, arr };
+        }).filter(x => x.arr && x.arr.length);
+        let best = { s: -1, j: -1, arr: null };
+        for (const c of candItems) {
+          let sc = stem ? dice(stem, c.it.stem || '') : 0;
+          if (c.arr.length === groups.length) sc += 0.15;
+          // bonus if any answer appears among options
+          let hit = 0;
+          for (let gi = 0; gi < groups.length && gi < c.arr.length; gi++) {
+            const want = c.arr[gi];
+            let bs = 0; for (const t of groups[gi].texts) { const s2 = numSim(t, want); if (s2 > bs) bs = s2; }
+            hit += bs;
+          }
+          sc += hit / Math.max(groups.length, 1);
+          if (sc > best.s) best = { s: sc, j: c.j, arr: c.arr };
+        }
+        // If no stem match, but only one candidate with matching count, use it
+        if (best.j < 0) {
+          const only = candItems.filter(x => x.arr.length === groups.length);
+          if (only.length === 1) best = { s: 1, j: only[0].j, arr: only[0].arr };
+        }
+        // Extra fallback: match by seeing which option text appears as an answer in any item
+        if (best.j < 0) {
+          for (const c of candItems) {
+            let hit = 0;
+            for (let gi = 0; gi < groups.length && gi < c.arr.length; gi++) {
+              const want = clean(c.arr[gi]).toLowerCase();
+              if (groups[gi].texts.some(t => clean(t).toLowerCase() === want || norm(t) === norm(want))) hit++;
+            }
+            if (hit > 0 && hit >= groups.length) { best = { s: hit, j: c.j, arr: c.arr }; break; }
+          }
+        }
+        if (best.j >= 0 && best.arr) {
+          const it = apiItems[best.j];
+          const results = [];
+          for (let gi = 0; gi < groups.length; gi++) {
+            const g = groups[gi];
+            const want = best.arr[gi] != null ? String(best.arr[gi]) : '';
+            if (!want) { results.push({ ind: g.ind, want: '', picked: null }); continue; }
+            let bi = -1, bs = 0;
+            g.lis.forEach((li, idx) => {
+              const txt = clean(li.getAttribute('data-value') || li.textContent);
+              const sc = numSim(txt, want);
+              if (sc > bs) { bs = sc; bi = idx; }
+            });
+            // exact normalized fallback
+            if (bi < 0 || bs < 0.45) {
+              const wantN = norm(want);
+              const exact = g.lis.findIndex(li => norm(clean(li.getAttribute('data-value') || li.textContent)) === wantN);
+              if (exact >= 0) { bi = exact; bs = 1; }
+            }
+            if (bi >= 0) {
+              const li = g.lis[bi];
+              li.style.outline = '3px solid #16a34a';
+              li.style.outlineOffset = '2px';
+              realClick(li);
+              await sleep(180);
+              const picked = clean(li.getAttribute('data-value') || li.textContent);
+              results.push({ ind: g.ind, want: want.slice(0, 60), picked: picked.slice(0, 60), score: +bs.toFixed(2) });
+              log('new_click picked', { ind: g.ind, want: want.slice(0,60), picked: picked.slice(0,60), score: +bs.toFixed(2) });
+            } else {
+              results.push({ ind: g.ind, want: want.slice(0, 60), picked: null });
+              log('new_click no-match', { ind: g.ind, want: want.slice(0,60), options: g.texts });
+            }
+          }
+          if (results.some(r => r.picked)) return { ok: true, kind: 'new-click', score: best.s, item: it, results };
+        } else {
+          log('new_click: found groups but no API match', { groups: groups.length, stem: stem.slice(0,80) });
+        }
       }
     }
 
     const selectBtns = all('.qlib-opt_selected-display').filter(isVisible);
     if (selectBtns.length) {
+      const wrapOf = (btn) => btn.closest('.qlib-opt_wrapper-dropdown, .qlib-opt_container, .qlib-opt_center') || btn.parentElement;
+      const domSets = selectBtns.map(btn => {
+        const wrap = wrapOf(btn);
+        return wrap ? [...wrap.querySelectorAll('li[data-value]')].map(li => clean(li.textContent)) : [];
+      });
       const stem = stemNear(selectBtns[0], '.qlib-opt_selected-display, .qlib-opt_dropdown, .exp, pre, button');
       const m = matchSelect(stem, selectBtns.length);
-      if (m.j >= 0) {
-        const it = apiItems[m.j];
+      let it = null, pickScore = -1, pickSrc = '';
+      let bestSet = { j: -1, s: 0 };
+      apiItems.forEach((x, j) => {
+        if (!x.selectOptions || !x.selectOptions.length) return;
+        const sc = selectSetScore(domSets, x.selectOptions);
+        if (sc > bestSet.s) bestSet = { j, s: sc };
+      });
+      if (bestSet.s > 0) { it = apiItems[bestSet.j]; pickScore = bestSet.s; pickSrc = 'option-set'; }
+      else if (m.j >= 0) { it = apiItems[m.j]; pickScore = m.s; pickSrc = 'stem'; }
+      if (it) {
         const answers = it.selectAnswers || [];
         const results = [];
-        for (let i = 0; i < selectBtns.length && i < answers.length; i++) {
+        for (let i = 0; i < selectBtns.length; i++) {
           const btn = selectBtns[i];
-          const want = answers[i];
-          realClick(btn); await sleep(180);
-          const wrap = btn.closest('.qlib-opt_wrapper-dropdown, .qlib-opt_container, .qlib-opt_center') || btn.parentElement;
-          const opts = [...(wrap ? wrap.querySelectorAll('li[data-value], .qlib-opt_dropdown li, li') : [])].filter(isVisible);
-          let bi = -1, bs = 0;
-          opts.forEach((li, idx) => { const sc = numSim(clean(li.textContent), want); if (sc > bs) { bs = sc; bi = idx; } });
-          if (bi >= 0) {
-            opts[bi].style.outline = '3px solid #16a34a';
-            realClick(opts[bi]); await sleep(200);
-            results.push({ want: want.slice(0, 40), picked: clean(opts[bi].textContent).slice(0, 40), score: +bs.toFixed(2) });
+          const wrap = wrapOf(btn) || btn.parentElement;
+          realClick(btn); await sleep(120);
+          const opts = wrap ? [...wrap.querySelectorAll('li[data-value]')] : [];
+          const want = answers[i] || '';
+          let pick = opts.find(li => String(li.getAttribute('data-value')) === '0');
+          let byText = -1, bs = 0;
+          opts.forEach((li, idx) => { const sc = numSim(clean(li.textContent), want); if (sc > bs) { bs = sc; byText = idx; } });
+          if (!pick && byText >= 0) pick = opts[byText];
+          if (pick) {
+            pick.style.outline = '3px solid #16a34a';
+            realClick(pick); await sleep(160);
+            results.push({ want: want.slice(0,40), picked: clean(pick.textContent).slice(0,40), dv: pick.getAttribute('data-value'), score: +bs.toFixed(2) });
           } else {
-            realClick(btn); await sleep(100);
-            results.push({ want: want.slice(0, 40), picked: null });
+            results.push({ want: want.slice(0,40), picked: null });
           }
         }
-        if (results.some(r => r.picked)) return { ok: true, kind: 'selecttext', score: m.s, item: it, results };
+        log('selecttext', pickSrc, 'score=', (+pickScore).toFixed(2), results);
+        if (results.some(r => r.picked)) return { ok: true, kind: 'selecttext', score: pickScore, item: it, results };
       }
     }
 
@@ -785,63 +1717,33 @@
       }
     }
 
-    // OLM dạng điền từ mới: <type-fill-me> (shadow DOM), userAnswer/userAnswerData là mảng.
+    // OLM dạng điền từ mới: <type-fill-me> (shadow DOM), userAnswer/userAnswerData.
     // Theo reference: KHÔNG gọi requestUpdate() vì nó reset input về rỗng.
-    const fillHosts = deepAll('type-fill-me').filter(h => {
-      const sh = h.shadowRoot || h;
-      const ins = [...sh.querySelectorAll('input, textarea, [contenteditable=true]')];
-      return ins.length && ins.some(isVisible);
-    });
+    // Chỉ lấy host còn ô trống. Ở all-at-once thì chỉ lấy host trong scope của block;
+    // ở generic/ v1 thì lấy host trống mới nhất và bỏ qua __olmFillLastId.
+    let fillHosts = scope
+      ? deepQueryFrom(scopeEl, 'type-fill-me').filter(fillHostIsEmpty)
+      : (() => {
+          const chosen = pickEmptyFillHost();
+          return chosen ? [chosen] : [];
+        })();
     if (fillHosts.length) {
       const results = [];
       let fit = null, fscore = 1;
       for (const host of fillHosts) {
-        const jq = host.jsonQuestion || {};
-        const sid = String(jq.id || jq.id_script || jq.question_id || jq._id || '');
-        const valsFromJq = (() => {
-          try {
-            let j = jq.json;
-            if (typeof j === 'string') j = JSON.parse(j);
-            const out = [];
-            const w = (n) => {
-              if (!n || typeof n !== 'object') return;
-              if ((n.type === 'fillme-input' || n.type === 'fillme-text') && n.content != null) {
-                const v = fillAlt(n.content); if (v) out.push(v);
-              }
-              for (const k of Object.keys(n)) {
-                const v = n[k];
-                if (Array.isArray(v)) for (const it of v) w(it);
-                else if (v && typeof v === 'object') w(v);
-              }
-            };
-            w(j && j.root ? j.root : j);
-            return out;
-          } catch (e) { return []; }
-        })();
-        fit = byId.get(sid) || fit;
-        fscore = 1;
-        if (!fit) {
-          const sstem = stemNear(host, 'input, .exp, pre');
-          const fm = matchFill(sstem, new Set());
-          if (fm.j >= 0) { fit = apiItems[fm.j]; fscore = fm.s; }
+        const r = await fillOneHost(host);
+        if (r.ok) {
+          if (r.item) fit = r.item;
+          if (r.score) fscore = r.score;
+          results.push({
+            id: r.id, values: r.values.slice(), inputs: r.n, source: r.source,
+            inputValues: r.inputValues, retriedObject: r.retriedObject,
+          });
+        } else {
+          results.push({ id: r.id, values: [], inputs: r.n, reason: r.reason });
         }
-        const vals = valsFromJq.length ? valsFromJq
-          : (fit ? (fit.fills && fit.fills.length ? fit.fills.slice() : (fit.fill != null ? [String(fit.fill)] : [])) : []);
-        if (!vals.length) { results.push({ id: sid, values: [] }); continue; }
-
-        const shadow = host.shadowRoot || host;
-        const inputs = [...shadow.querySelectorAll('input, textarea, [contenteditable=true]')].filter(isVisible);
-        inputs.forEach((inp, i) => {
-          const raw = inp.getAttribute && (inp.getAttribute('ind') ?? inp.getAttribute('data-ind'));
-          const n = Number(raw);
-          const v = Number.isFinite(n) && n >= 0 && vals[n] != null ? vals[n] : (vals[i] != null ? vals[i] : vals[0]);
-          inp.style.outline = '3px solid #16a34a';
-          setNativeValue(inp, String(v));
-        });
-        try { host.userAnswer = vals.slice(); host.userAnswerData = vals.slice(); } catch (e) {}
-        results.push({ id: sid, values: vals.slice(), inputs: inputs.length });
       }
-      if (results.some(r => r.values.length)) {
+      if (results.some((r) => r.values.length)) {
         return { ok: true, kind: 'fill-shadow', score: fscore || 1, item: fit || null, results };
       }
     }
@@ -856,13 +1758,7 @@
         const it = apiItems[m.j];
         const vals = it.fills && it.fills.length ? it.fills.slice() : (it.fill != null ? [String(it.fill)] : []);
         if (vals.length) {
-          fills.forEach((inp, i) => {
-            const raw = inp.getAttribute && (inp.getAttribute('ind') ?? inp.getAttribute('data-ind'));
-            const n = Number(raw);
-            const v = Number.isFinite(n) && n >= 0 && vals[n] != null ? vals[n] : (vals[i] != null ? vals[i] : vals[0]);
-            inp.style.outline = '3px solid #16a34a';
-            setNativeValue(inp, String(v));
-          });
+          setFillInputs(fills, vals);
           return { ok:true, kind:'fill', score:m.s, item:it, values: vals.slice(0, fills.length) };
         }
       }
@@ -891,12 +1787,14 @@
   const findBtn = (id) => {
     for (const r of collectRoots()) { try { const el = r.querySelector('#'+id); if (el && isVisible(el)) return el; } catch(e){} }
     for (const r of collectRoots()) { try { const el = r.querySelector('#'+id); if (el) return el; } catch(e){} }
-    const candidates = deepAll('button, a, .btn').filter(isVisible);
+    const candidates = deepAll('button, a, .btn, [role="button"], input[type=button]').filter(isVisible);
     const map = { 'btn-done':['kiểm tra','trả lời','check','submit'], 'btn-next':['tiếp','next','câu sau','câu tiếp'] };
     const keys = map[id] || [];
     for (const b of candidates) {
       const t=(b.innerText||b.textContent||'').toLowerCase().trim();
       if (t.includes('nộp bài')) continue;
+      if (t.includes('nộp') && t.includes('bài')) continue;
+      if (id === 'btn-next' && /btn-next-question|btn-next/i.test(String(b.className || ''))) return b;
       if (keys.some(k=>t.includes(k))) return b;
     }
     return null;
@@ -906,21 +1804,29 @@
     const fill = deepAll("input[data-accept], .fill-me input, input[placeholder='?']").filter(isVisible);
     const tf = deepAll('.tf-row').filter(isVisible);
     const sort = deepAll('ul.sortable-list').filter(isVisible);
-    const drag = deepAll('.dragtext').filter(isVisible);
-    const match = deepAll('.boxlink.left').filter(isVisible);
+    const grp = deepAll('type-group-list, type-group-list-game, type-group-list-mobile, type-group-list-mobile-game')
+      .filter(h => h.shadowRoot && h.shadowRoot.querySelector('.drag-item[data-id]'));
+    const drag = deepAll('.dragtext, .group-item .drag-select[data-id], .drop-into[data-id]').filter(isVisible);
+    const match = deepAll('.boxlink.left, .merge-board .block.left, .merge-two-columns .block.left, .merge-row .block.left').filter(isVisible);
     const sel = deepAll('.qlib-opt_selected-display').filter(isVisible);
     const shadowSel = deepAll('select.select-option').filter(isVisible);
+    const newClick = deepAll('ul.new_click li.new_item, ul.new_click li[data-value]').filter(isVisible);
     const shadowFill = deepAll('type-fill-me').filter(h => {
       const sh = h.shadowRoot || h;
       return [...sh.querySelectorAll('input, textarea, [contenteditable=true]')].some(isVisible);
     });
     if (tf.length) return 'tf:' + clean(tf[0].textContent).slice(0,60);
     if (sort.length) return 'sort:' + clean(sort[0].textContent).slice(0,80);
+    if (grp.length) return 'group:' + grp.length + ':' + [...grp[0].shadowRoot.querySelectorAll('.drag-item[data-id]')].map(x=>x.getAttribute('data-id')).join(',').slice(0,80);
     if (drag.length) return 'drag:' + drag.length + ':' + clean((drag[0].closest('#question,.question-content,.itemx,.card-body')||drag[0]).textContent).slice(0,60);
     if (match.length) return 'match:' + match.map(x=>clean(x.textContent).slice(0,20)).join('|').slice(0,80);
     if (sel.length) return 'select:' + sel.length + ':' + clean((sel[0].closest('#question,.question-content,.itemx,.card-body')||sel[0]).textContent).slice(0,60);
-    if (shadowSel.length) return 'select-shadow:' + shadowSel.length + ':' + shadowSel.map(s=>s.getAttribute('ind')).join(',');
-    if (shadowFill.length) return 'fill-shadow:' + shadowFill.length + ':' + clean((shadowFill[0].shadowRoot || shadowFill[0]).textContent).slice(0,60);
+    if (shadowSel.length) {
+      const labs = [...shadowSel[0].options].filter(o => o.getAttribute('value') !== '-1').map(o => clean(o.textContent)).filter(Boolean).slice(0, 6).join('|');
+      return 'select-shadow:' + shadowSel.length + ':' + shadowSel.map(s=>s.getAttribute('ind')).join(',') + ':' + labs.slice(0,70);
+    }
+    if (newClick.length) return 'new-click:' + newClick.length + ':' + clean(newClick[0].textContent).slice(0,50);
+    if (shadowFill.length) return 'fill-shadow:' + shadowFill.length + ':' + shadowFill.map(h => getFillHostId(h)).join(',') + ':' + clean((shadowFill[0].shadowRoot || shadowFill[0]).textContent).slice(0,60);
     if (opts.length) { const o=opts[0]; const ind=o.getAttribute('ind')??o.getAttribute('data-ind'); return 'mcq:' + ind + ':' + clean(o.textContent).slice(0,60); }
     if (fill.length) return 'fill:' + clean((fill[0].closest('#question,.itemx,.question-content,.card-body')||fill[0]).textContent).slice(0,60);
     return '';
@@ -931,10 +1837,12 @@
       || deepAll("input[data-accept], input[data-fillme-placeholder], input[placeholder='?'], textarea, input[type=text], input:not([type]), input[type=number]").filter(isVisible).some(inp=>inp.closest && (inp.closest('#question')||inp.closest('.itemx')||inp.closest('.fill-me')||inp.closest('.question-content')||inp.closest('.card-body')))
       || deepAll('.tf-row').some(isVisible)
       || deepAll('ul.sortable-list').some(isVisible)
-      || deepAll('.dragtext').some(isVisible)
-      || deepAll('.boxlink.left, .boxlink.right').some(isVisible)
+      || deepAll('type-group-list, type-group-list-game, type-group-list-mobile, type-group-list-mobile-game').some(h => h.shadowRoot && h.shadowRoot.querySelector('.drag-item[data-id]'))
+      || deepAll('.dragtext, .group-item .drag-select[data-id], .drop-into[data-id]').some(isVisible)
+      || deepAll('.boxlink.left, .boxlink.right, .merge-board .block.left, .merge-board .block.right, .merge-two-columns .block.left, .merge-two-columns .block.right, .merge-row .block.left, .merge-row .block.right').some(isVisible)
       || deepAll('.qlib-opt_selected-display, .selecttext, span[name="selecttext"]').some(isVisible)
       || deepAll('select.select-option').some(isVisible)
+      || deepAll('ul.new_click li.new_item, ul.new_click li[data-value]').some(isVisible)
       || deepAll('type-fill-me').some(h => !!(h.shadowRoot || h).querySelector('input, textarea, [contenteditable=true]'))
       || deepAll('input[data-accept], input[data-fillme-placeholder], input[placeholder="?"]').some(isVisible);
   };
@@ -1017,28 +1925,59 @@
         break;
       }
 
-      const doneBtn = findBtn('btn-done');
-      if (doneBtn) { realClick(doneBtn); await sleep(800); }
+      const isFillRes = res.kind === 'fill-shadow';
+      // Voi <type-fill-me>: thu Next truoc (flow olm-fill-auto). Neu khong co/khong an
+      // thi fallback bam Kiem tra/Tra loi (btn-done) roi Next. Khong bam "Nop bai".
+      if (!isFillRes) {
+        const doneBtn = findBtn('btn-done');
+        if (doneBtn) { realClick(doneBtn); await sleep(800); }
+      }
 
-      let advanced = false;
-      if (isV2 && C && typeof C.nextQuestion === 'function') {
-        try { await C.nextQuestion(); advanced = true; await sleep(700); } catch(e){}
-      }
-      if (!advanced) {
+      const tryAdvance = async () => {
+        if (!isFillRes && isV2 && C && typeof C.nextQuestion === 'function') {
+          try { await C.nextQuestion(); await sleep(700); return true; } catch(e){}
+        }
         const nextBtn = findBtn('btn-next');
-        if (!nextBtn) { log('🏁 Hết nút Tiếp/Next.'); break; }
-        const before = signature();
-        realClick(nextBtn);
-        advanced = await waitFor(() => signature() !== before, 6000);
+        if (nextBtn) {
+          const before = signature();
+          realClick(nextBtn);
+          const ok = isFillRes
+            ? await waitFor(() => signature() !== before || !!pickEmptyFillHost(), 8000)
+            : await waitFor(() => signature() !== before, 6000);
+          if (ok) return true;
+        }
+        // Fallback CATE_QUIZ cho fill-shadow khi next khong an
+        if (isFillRes && isV2 && C && typeof C.nextQuestion === 'function') {
+          try { await C.nextQuestion(); await sleep(700); return true; } catch(e){}
+        }
+        return false;
+      };
+
+      let advanced = await tryAdvance();
+      // Fill-shadow: neu chua advance (thuong vi chua co Next truoc khi Kiem tra), bam Kiem tra roi thu Next lai.
+      if (!advanced && isFillRes) {
+        const doneBtn = findBtn('btn-done');
+        if (doneBtn) {
+          log('Fill-shadow: khong thay/khong an Next, thu bam Kiem tra roi Next...');
+          realClick(doneBtn);
+          await sleep(900);
+          advanced = await tryAdvance();
+        }
       }
+
       if (!advanced) {
+        if (isFillRes) {
+          const nextBtn = findBtn('btn-next');
+          if (!nextBtn) { log('?? Het nut Tiep/Next (sau khi dien). Dung de ban tu Nop bai.'); break; }
+          log('?? Da dien nhung khong chuyen duoc sang cau dien moi. Dung.'); break;
+        }
         if (isV2 && C && typeof C.submitQuestion === 'function') {
           try { await C.submitQuestion(); await sleep(700); } catch(e){}
           const nextBtn = findBtn('btn-next');
           if (nextBtn) { realClick(nextBtn); await waitFor(()=>signature()!==beforeSig, 5000); }
-          else { log('🏁 Không advance được nữa.'); break; }
+          else { log('?? Khong advance duoc nua. Dung de ban tu Nop bai.'); break; }
         } else {
-          log('⚠️ Không chuyển được câu. Dừng.'); break;
+          log('?? Khong chuyen duoc cau. Dung.'); break;
         }
       }
     }
@@ -1050,7 +1989,9 @@
     if (it.tf && it.tf.length) ans = '(Đ/S) ' + it.tf.map((v,k)=>`${'abcd'[k]||k+1})${v?'Đ':'S'}`).join(' ');
     else if (it.sortTexts && it.sortTexts.length) ans = '(Sắp xếp) ' + it.sortTexts.map((t,k)=>`${k+1}. ${t}`).join(' | ');
     else if (it.matchPairs && it.matchPairs.length) ans = '(Nối cột) ' + it.matchPairs.map(p=>p.left + ' => ' + p.right).join(' | ');
+    else if (it.groups && it.groups.length) ans = '(Nhóm) ' + it.groups.map(g => g.title + ': ' + g.words.join(', ')).join(' | ');
     else if (it.selectAnswers && it.selectAnswers.length) ans = '(Chọn) ' + it.selectAnswers.join(' | ');
+    else if (it.findwrongAnswers && it.findwrongAnswers.length) ans = '(Sửa lỗi) ' + it.findwrongAnswers.join(' | ');
     else if (it.dragAnswers && it.dragAnswers.length) ans = '(Kéo thả) ' + it.dragAnswers.join(' | ');
     else if (it.fills && it.fills.length) ans = '(Điền) ' + it.fills.join(' | ');
     else if (it.fill != null) ans = '(Điền) ' + it.fill;
